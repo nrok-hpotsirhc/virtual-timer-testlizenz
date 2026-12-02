@@ -2,7 +2,7 @@
 
 Web-Werkzeug zum Ausstellen von **Testlizenzen**, bedienbar auf dem Smartphone. Es liest ein License Request File, signiert die Lizenz im Browser mit einem **Testschlüssel** (Kennung `test-…`) und liefert das License Response File zum Herunterladen. Eine statische Seite ohne Server, ohne Fremdbibliotheken und ohne Netzverbindung.
 
-Stand 2026-12-02, Version 0.2.0. Entstanden in Aufgabe 167 des Produkt-Repositorys (Entscheidungen des Auftraggebers vom 2026-11-18); Laufzeit in Tagen seit Aufgabe 206 (Auftraggeber, 2026-12-02).
+Stand 2026-12-02, Version 0.2.0. Entstanden in Aufgabe 167 des Produkt-Repositorys (Entscheidungen des Auftraggebers vom 2026-11-18); Laufzeit in Tagen seit Aufgabe 206 (Frage des Auftraggebers vom 2026-12-02, umgesetzt unter dem Auftrag „alles durchführen“; Vorschlag 7 Tage und Obergrenze 366 sind eigene Festlegungen).
 
 ## Grenzen
 
