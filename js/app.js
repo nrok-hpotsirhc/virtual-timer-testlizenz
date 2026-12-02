@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.1.0';
+  const VERSION = '0.2.0';
   const IDLE_MS = 5 * 60 * 1000; // automatisch sperren nach 5 Minuten ohne Bedienung
   const { kodierung, lizenz, schluessel, speicher } = window.VTL;
 
@@ -43,6 +43,11 @@
 
   function dateText(d) {
     return d ? d.toISOString().slice(0, 10) : 'unbefristet';
+  }
+
+  // untilText: Bei einer Laufzeit in Tagen zählt auch die Uhrzeit des Ablaufs, sonst das Datum.
+  function untilText(d, input) {
+    return d && input.days > 0 ? utcText(d) : dateText(d);
   }
 
   function facts(dl, rows) {
@@ -283,7 +288,9 @@
     for (const r of document.querySelectorAll('input[name="kaeufer"]')) r.checked = false; // Pflichtwahl ohne Vorauswahl (EF-11)
     $('kunde').value = v.customer;
     for (const r of document.querySelectorAll('input[name="art"]')) r.checked = r.value === v.type;
+    for (const r of document.querySelectorAll('input[name="einheit"]')) r.checked = r.value === v.unit;
     $('monate').value = v.months;
+    $('tage').value = v.days;
     $('updates').value = v.updates;
     $('plaetze').value = v.seats;
     for (const c of document.querySelectorAll('input[name="pakete"]')) c.checked = v.packages.includes(c.value);
@@ -295,7 +302,11 @@
   function toggleType() {
     const sel = document.querySelector('input[name="art"]:checked');
     const perpetual = sel && sel.value === 'perpetual';
-    show('feld-monate', !perpetual);
+    const unit = document.querySelector('input[name="einheit"]:checked');
+    const days = unit && unit.value === 'days';
+    show('feld-einheit', !perpetual);
+    show('feld-monate', !perpetual && !days);
+    show('feld-tage', !perpetual && days);
     show('feld-updates', perpetual);
   }
 
@@ -308,7 +319,9 @@
       buyer: checked('kaeufer'),
       customer: $('kunde').value,
       type: checked('art'),
+      unit: checked('einheit'),
       months: $('monate').value,
+      days: $('tage').value,
       updates: $('updates').value,
       seats: $('plaetze').value,
       // Reihenfolge wie im Formular von licensectl serve: trp, dann mtdoe
@@ -330,8 +343,8 @@
       const rows = [
         ['Kunde', (input.isPrivate ? 'Privatperson, Kundennummer ' : 'Firma ') + input.customer],
         ['Installation', req.installationId, true],
-        ['Art', lizenz.typeText(input.type, input.months)],
-        ['Gültig bis', input.type === 'subscription' ? 'etwa ' + dateText(lizenz.addMonths(now, input.months)) : 'unbefristet'],
+        ['Art', lizenz.typeText(input.type, input.months, input.days)],
+        ['Gültig bis', input.type === 'subscription' ? 'etwa ' + untilText(lizenz.validUntilFor(now, input), input) : 'unbefristet'],
       ];
       if (input.type === 'perpetual') {
         rows.push(['Updates bis', input.updateMonths > 0 ? 'etwa ' + dateText(lizenz.addMonths(now, input.updateMonths)) : 'ohne Ende']);
@@ -393,7 +406,7 @@
     $('fertig-titel').textContent = 'Lizenz ' + p.licenseId + ' ausgestellt und im Ausgabeprotokoll gebucht.';
     facts($('fertig-fakten'), [
       ['Kunde', p.customer],
-      ['Art', lizenz.typeText(p.type, state.input.months) + ', gültig bis ' + dateText(p.validUntil)],
+      ['Art', lizenz.typeText(p.type, state.input.months, state.input.days) + ', gültig bis ' + untilText(p.validUntil, state.input)],
       ['Bedienplätze', String(p.seats)],
       ['Pakete', lizenz.packagesText(p.packages)],
       ['Datei', r.fileName, true],
@@ -505,7 +518,7 @@
     });
     $('b-loeschen-ja').addEventListener('click', () => deleteKey().catch((err) => setError('f-entsperren-fehler', err)));
     $('anfrage').addEventListener('change', readRequest);
-    for (const r of document.querySelectorAll('input[name="art"]')) r.addEventListener('change', toggleType);
+    for (const r of document.querySelectorAll('input[name="art"], input[name="einheit"]')) r.addEventListener('change', toggleType);
     $('f-werte').addEventListener('submit', preview);
     $('b-andere').addEventListener('click', resetIssue);
     $('b-aendern').addEventListener('click', () => {

@@ -7,7 +7,9 @@
      Bytes, Hülle mit json.MarshalIndent;
    - Zeile des Ausgabeprotokolls wie ledgerEntry in licensectl.
    Abweichung, bewusst strenger: ungültiges UTF-8 im License Request File ist ein Fehler (Go ersetzt
-   es still; timerd schreibt es nie). */
+   es still; timerd schreibt es nie).
+   Erweiterung ohne Formatänderung (Aufgabe 206): Laufzeit wahlweise in Tagen. licensectl kennt nur
+   Monate; die Lizenz trägt aber nur validUntil, kein Feld für die Laufzeit. */
 (function (root, factory) {
   'use strict';
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./gojson.js'), require('./kodierung.js'));
@@ -21,6 +23,8 @@
   const MAX_SEATS = 9999; // license.MaxSeats
   const MAX_REFERENCE = 80; // license.MaxReference
   const MAX_MONTHS = 120; // licensectl maxMonths
+  const MAX_DAYS = 366; // nur dieses Werkzeug (Aufgabe 206): Laufzeit in Tagen, höchstens ein Schaltjahr
+  const DAY_MS = 24 * 3600 * 1000;
   const MAX_CUSTOMER = 120; // licensectl serve maxCustomer
   const CLOCK_TOLERANCE_MS = 24 * 3600 * 1000; // licensectl clockTolerance (N-5)
   const TEST_KEY_PREFIX = 'test-'; // license.TestKeyPrefix
@@ -28,6 +32,8 @@
 
   const TYPE_SUBSCRIPTION = 'subscription';
   const TYPE_PERPETUAL = 'perpetual';
+  const UNIT_MONTHS = 'months';
+  const UNIT_DAYS = 'days';
   const PACKAGE_TRP = 'trp';
   const PACKAGE_DISPLAY_MASTER = 'mtdoe'; // Paketkennung; angezeigt als „Anzeigen-Master“
   const PACKAGES = [PACKAGE_TRP, PACKAGE_DISPLAY_MASTER];
@@ -117,6 +123,12 @@
 
   function addMonths(t, months) {
     return utcDate(t.getUTCFullYear(), t.getUTCMonth() + months, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds());
+  }
+
+  // validUntilFor: Ende einer Laufzeitlizenz ab t, in Monaten wie time.AddDate oder in Tagen zu je
+  // 24 Stunden (in UTC dasselbe wie AddDate(0, 0, n), ohne Sommerzeit).
+  function validUntilFor(t, input) {
+    return input.days > 0 ? new Date(t.getTime() + input.days * DAY_MS) : addMonths(t, input.months);
   }
 
   function ymd(t) {
@@ -230,16 +242,17 @@
     return parts.join(', ');
   }
 
-  function typeText(type, months) {
+  function typeText(type, months, days) {
     if (type === TYPE_PERPETUAL) return 'Dauerlizenz';
+    if (days > 0) return 'Laufzeitlizenz ' + days + (days === 1 ? ' Tag' : ' Tage');
     if (months === 1) return 'Laufzeitlizenz 1 Monat (Event-Lizenz)';
     return 'Laufzeitlizenz ' + months + ' Monate';
   }
 
   // prefill wie in licensectl serve: Standardwerte, überschrieben von den Wünschen. Die Käuferart
-  // bleibt ohne Vorauswahl (EF-11).
+  // bleibt ohne Vorauswahl (EF-11). Laufzeit in Monaten wie dort; Tage nur auf Wahl (7 als Vorschlag).
   function prefill(req) {
-    const v = { buyer: '', customer: '', type: TYPE_SUBSCRIPTION, months: '12', updates: '12', seats: '1', packages: [], contingent: '' };
+    const v = { buyer: '', customer: '', type: TYPE_SUBSCRIPTION, unit: UNIT_MONTHS, months: '12', days: '7', updates: '12', seats: '1', packages: [], contingent: '' };
     const w = req.wishes;
     if (w) {
       if (w.type === 'event') v.months = '1';
@@ -286,10 +299,16 @@
     const type = v.type;
     if (type !== TYPE_SUBSCRIPTION && type !== TYPE_PERPETUAL) throw new LicenseError('type', 'Art unbekannt');
     let months = 0;
+    let days = 0;
     let updates = 0;
-    if (type === TYPE_SUBSCRIPTION) {
+    if (type === TYPE_SUBSCRIPTION && v.unit === UNIT_DAYS) {
+      days = atoi(v.days || '');
+      if (days === null || days < 1 || days > MAX_DAYS) throw new LicenseError('days', 'Laufzeit: 1 bis ' + MAX_DAYS + ' Tage');
+    } else if (type === TYPE_SUBSCRIPTION && v.unit === UNIT_MONTHS) {
       months = atoi(v.months || '');
       if (months === null || months < 1 || months > MAX_MONTHS) throw new LicenseError('months', 'Laufzeit: 1 bis ' + MAX_MONTHS + ' Monate');
+    } else if (type === TYPE_SUBSCRIPTION) {
+      throw new LicenseError('unit', 'Laufzeit in Monaten oder Tagen wählen');
     } else {
       updates = atoi(v.updates || '');
       if (updates === null || updates < 0 || updates > MAX_MONTHS) throw new LicenseError('updates', 'Update-Zeitraum: 0 bis ' + MAX_MONTHS + ' Monate');
@@ -307,6 +326,7 @@
       isPrivate,
       type,
       months,
+      days,
       updateMonths: updates,
       seats,
       // Ohne Häkchen ist die Liste in Go nil und steht als null in der Lizenz.
@@ -334,7 +354,7 @@
       type: input.type,
       issued: t,
       validFrom: new Date(t.getTime() - CLOCK_TOLERANCE_MS),
-      validUntil: input.type === TYPE_SUBSCRIPTION ? addMonths(t, input.months) : undefined,
+      validUntil: input.type === TYPE_SUBSCRIPTION ? validUntilFor(t, input) : undefined,
       updatesUntil: input.type === TYPE_PERPETUAL && input.updateMonths > 0 ? addMonths(t, input.updateMonths) : undefined,
       installationId: req.installationId,
       features: req.features,
@@ -515,7 +535,9 @@
     if (input.type === TYPE_PERPETUAL && (input.updateMonths < 0 || input.updateMonths > MAX_MONTHS)) {
       throw new LicenseError('updates', 'Update-Zeitraum: 0 bis ' + MAX_MONTHS + ' Monate');
     }
-    if (input.type === TYPE_SUBSCRIPTION && (input.months < 1 || input.months > MAX_MONTHS)) {
+    if (input.type === TYPE_SUBSCRIPTION && input.days) {
+      if (!(Number.isInteger(input.days) && input.days >= 1 && input.days <= MAX_DAYS && input.months === 0)) throw new LicenseError('days', 'Laufzeit: 1 bis ' + MAX_DAYS + ' Tage');
+    } else if (input.type === TYPE_SUBSCRIPTION && (input.months < 1 || input.months > MAX_MONTHS)) {
       throw new LicenseError('months', 'Laufzeit: 1 bis ' + MAX_MONTHS + ' Monate');
     }
     const payload = buildPayload(input, req, opts.now, opts.idBytes);
@@ -540,6 +562,7 @@
     MAX_FILE_SIZE,
     MAX_SEATS,
     MAX_MONTHS,
+    MAX_DAYS,
     MAX_CUSTOMER,
     PACKAGES,
     PACKAGE_NAMES,
@@ -549,6 +572,7 @@
     isTestKid,
     parseTime,
     addMonths,
+    validUntilFor,
     parseRequest,
     wishesText,
     typeText,
