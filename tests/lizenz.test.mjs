@@ -81,15 +81,15 @@ test('License Request File: Größe, UTF-8, verwechselte Datei', () => {
 });
 
 test('Vorbelegung wie licensectl serve: Käufer ohne Vorauswahl', () => {
-  assert.deepEqual(lizenz.prefill(parse('}')), { buyer: '', customer: '', type: 'subscription', months: '12', updates: '12', seats: '1', packages: [], contingent: '' });
+  assert.deepEqual(lizenz.prefill(parse('}')), { buyer: '', customer: '', type: 'subscription', unit: 'months', months: '12', days: '7', updates: '12', seats: '1', packages: [], contingent: '' });
   const v = lizenz.prefill(parse(',"wishes":{"type":"event","seats":3,"packages":["mtdoe","trp"]}}'));
-  assert.deepEqual([v.buyer, v.type, v.months, v.seats, v.packages], ['', 'subscription', '1', '3', ['trp', 'mtdoe']]);
+  assert.deepEqual([v.buyer, v.type, v.unit, v.months, v.seats, v.packages], ['', 'subscription', 'months', '1', '3', ['trp', 'mtdoe']]);
   assert.equal(lizenz.prefill(parse(',"wishes":{"type":"perpetual"}}')).type, 'perpetual');
   assert.equal(lizenz.wishesText(parse(',"wishes":{"type":"event","seats":3,"packages":["trp","mtdoe"]}}').wishes),
     'Event-Lizenz 1 Monat, 3 Bedienplätze, Pakete TRP, Anzeigen-Master');
 });
 
-const form = (over) => ({ buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '12', updates: '12', seats: '1', packages: [], contingent: '', ...over });
+const form = (over) => ({ buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', unit: 'months', months: '12', days: '7', updates: '12', seats: '1', packages: [], contingent: '', ...over });
 const formFails = (over, code) => assert.throws(() => lizenz.checkForm(form(over)), (e) => e.code === code, JSON.stringify(over));
 
 test('Eingaben wie formInput: Käufer und Kunde (EF-11)', () => {
@@ -114,6 +114,7 @@ test('Eingaben wie formInput: Art, Laufzeit, Plätze, Pakete, Kontingent', () =>
   formFails({ type: 'event' }, 'type');
   for (const months of ['0', '121', '', '1e1', '1.5', ' 12']) formFails({ months }, 'months');
   assert.equal(lizenz.checkForm(form({ months: '012' })).months, 12);
+  assert.equal(lizenz.checkForm(form({ months: '012' })).days, 0);
   assert.equal(lizenz.checkForm(form({ months: '+5' })).months, 5);
   assert.equal(lizenz.checkForm(form({ type: 'perpetual', months: 'egal', updates: '0' })).updateMonths, 0);
   formFails({ type: 'perpetual', updates: '121' }, 'updates');
@@ -126,6 +127,35 @@ test('Eingaben wie formInput: Art, Laufzeit, Plätze, Pakete, Kontingent', () =>
   assert.deepEqual(lizenz.checkForm(form({ contingent: ' V-2026-01:5 ' })).contingent, { id: 'V-2026-01', total: 5 });
   for (const contingent of ['V:0', 'V:1234567', 'V W:1', 'x'.repeat(33) + ':1', ':1', 'V:', 'V:01', 'V:1:2']) formFails({ contingent }, 'contingent');
   assert.equal(lizenz.checkForm(form({ contingent: 'V:999999' })).contingent.total, 999999);
+});
+
+test('Laufzeit in Tagen (Aufgabe 206): 1 bis 366, Einheit Pflicht bei Laufzeitlizenz', () => {
+  for (const days of ['0', '367', '', '-1', '1e1', '1.5', ' 3', 'x']) formFails({ unit: 'days', days }, 'days');
+  const one = lizenz.checkForm(form({ unit: 'days', days: '1', months: 'egal' }));
+  assert.deepEqual([one.days, one.months], [1, 0]);
+  assert.equal(lizenz.checkForm(form({ unit: 'days', days: '366' })).days, 366);
+  assert.equal(lizenz.checkForm(form({ unit: 'days', days: '+3' })).days, 3);
+  for (const unit of ['', undefined, 'Tage', 'DAYS', 'weeks']) formFails({ unit }, 'unit');
+  // Dauerlizenz: Einheit und Tage ohne Bedeutung
+  const perp = lizenz.checkForm(form({ type: 'perpetual', unit: '', days: 'egal', updates: '0' }));
+  assert.deepEqual([perp.days, perp.months], [0, 0]);
+  assert.equal(lizenz.typeText('subscription', 0, 3), 'Laufzeitlizenz 3 Tage');
+  assert.equal(lizenz.typeText('subscription', 0, 1), 'Laufzeitlizenz 1 Tag');
+  assert.equal(lizenz.typeText('subscription', 1, 0), 'Laufzeitlizenz 1 Monat (Event-Lizenz)');
+  assert.equal(lizenz.typeText('perpetual', 0, 0), 'Dauerlizenz');
+});
+
+test('Laufzeit in Tagen: validUntil = Ausstellung + Tage × 24 h in UTC', () => {
+  const t = (s) => new Date(s);
+  for (const [from, days, want] of [
+    ['2026-11-18T10:00:00Z', 3, '2026-11-21T10:00:00.000Z'], ['2026-12-31T23:30:15Z', 1, '2027-01-01T23:30:15.000Z'],
+    ['2027-03-01T00:00:00Z', 366, '2028-03-01T00:00:00.000Z'], ['2028-02-28T12:00:00Z', 1, '2028-02-29T12:00:00.000Z'],
+    // Sommerzeit spielt keine Rolle: UTC hat keine (Europa: 2026-03-29 und 2026-10-25)
+    ['2026-03-28T12:00:00Z', 2, '2026-03-30T12:00:00.000Z'], ['2026-10-24T12:00:00Z', 2, '2026-10-26T12:00:00.000Z'],
+  ]) {
+    assert.equal(lizenz.validUntilFor(t(from), { months: 0, days }).toISOString(), want, from + ' + ' + days);
+  }
+  assert.equal(lizenz.validUntilFor(t('2026-01-31T23:30:15Z'), { months: 1, days: 0 }).toISOString(), '2026-03-03T23:30:15.000Z');
 });
 
 test('Zeitrechnung wie time.AddDate (Go)', () => {
@@ -155,6 +185,24 @@ test('Inhalt der Lizenz wie json.Marshal(license.Payload)', () => {
     '{"licenseId":"L-fedcba9876543210","customer":"K-100234","type":"perpetual","issued":"2026-11-18T10:00:00Z","validFrom":"2026-11-17T10:00:00Z","installationId":"0123456789abcdef0123456789abcdef","features":null,"seats":1,"packages":null}');
   const p3 = lizenz.buildPayload({ ...input2, updateMonths: 3 }, parse(',"features":{}}'), NOW, ID1);
   assert.match(require('../js/gojson.js').marshal(p3), /"updatesUntil":"2027-02-18T10:00:00Z","installationId":"[0-9a-f]{32}","features":\{\},"seats":1,"packages":null\}$/);
+});
+
+test('Inhalt einer Lizenz mit Laufzeit in Tagen: nur validUntil anders', async () => {
+  const input = lizenz.checkForm(form({ unit: 'days', days: '3', seats: '2', packages: ['trp'] }));
+  const p = lizenz.buildPayload(input, REQ1(), NOW, ID1);
+  assert.equal(require('../js/gojson.js').marshal(p),
+    '{"licenseId":"L-0123456789abcdef","customer":"Hardwaretest","type":"subscription","issued":"2026-11-18T10:00:00Z","validFrom":"2026-11-17T10:00:00Z","validUntil":"2026-11-21T10:00:00Z","installationId":"0123456789abcdef0123456789abcdef","features":{"cpu.model":"a","mem.gib":"b"},"seats":2,"packages":["trp"]}');
+  const key = testKey('test-einheit');
+  const r = await lizenz.issue(key, REQ1(), lizenz.checkForm(form({ unit: 'days', days: '1' })), { now: NOW, idBytes: ID1, subtle });
+  const v = await lizenz.verifyLicense(r.bytes, new Map([['test-einheit', PUB]]), subtle);
+  assert.equal(v.payload.validUntil.toISOString(), '2026-11-19T10:00:00.000Z');
+  assert.match(r.ledgerLine, /"type":"subscription","validUntil":"2026-11-19T10:00:00Z","seats":1,/);
+  // issue prüft die Laufzeit erneut, auch bei Werten an checkForm vorbei
+  const base = lizenz.checkForm(form({ unit: 'days', days: '3' }));
+  for (const bad of [{ days: 367 }, { days: -1 }, { days: 1.5 }, { days: 3, months: 12 }]) {
+    await assert.rejects(lizenz.issue(key, REQ1(), { ...base, ...bad }, { now: NOW, idBytes: ID1, subtle }), (e) => e.code === 'days', JSON.stringify(bad));
+  }
+  await assert.rejects(lizenz.issue(key, REQ1(), { ...base, days: 0 }, { now: NOW, idBytes: ID1, subtle }), (e) => e.code === 'months');
 });
 
 test('Signatur über genau die Bytes des Inhalts; Hülle wie MarshalIndent', async () => {

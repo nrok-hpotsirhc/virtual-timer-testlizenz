@@ -2,7 +2,7 @@
 
 Web-Werkzeug zum Ausstellen von **Testlizenzen**, bedienbar auf dem Smartphone. Es liest ein License Request File, signiert die Lizenz im Browser mit einem **Testschlüssel** (Kennung `test-…`) und liefert das License Response File zum Herunterladen. Eine statische Seite ohne Server, ohne Fremdbibliotheken und ohne Netzverbindung.
 
-Stand 2026-11-18, Version 0.1.0. Entstanden in Aufgabe 167 des Produkt-Repositorys (Entscheidungen des Auftraggebers vom 2026-11-18).
+Stand 2026-12-02, Version 0.2.0. Entstanden in Aufgabe 167 des Produkt-Repositorys (Entscheidungen des Auftraggebers vom 2026-11-18); Laufzeit in Tagen seit Aufgabe 206 (Auftraggeber, 2026-12-02).
 
 ## Grenzen
 
@@ -17,6 +17,7 @@ Stand 2026-11-18, Version 0.1.0. Entstanden in Aufgabe 167 des Produkt-Repositor
 2. **Testschlüssel anlegen:** „Neu erzeugen“ (empfohlen, der private Schlüssel verlässt das Handy nie) oder „Datei importieren“ (Schlüsseldatei aus `licensectl keygen -kid test-…`). Passphrase mit mindestens 12 Zeichen zweimal eingeben.
 3. Den angezeigten **öffentlichen Schlüssel** kopieren (`kid:base64`) und den Testbuild von `timerd` damit bauen, siehe unten.
 4. **Lizenz ausstellen:** „License Request File wählen“, Käufer wählen (Firma oder Privatperson, ohne Vorauswahl), Werte prüfen, „Vorschau“, „Signieren“, „License Response File herunterladen“.
+   Die Laufzeit einer Laufzeitlizenz zählt in **Monaten** (Standard, wie `licensectl`) oder in **Tagen**: unter „Laufzeit in“ „Tagen“ wählen und 1 bis 366 eintragen, z. B. 3 für einen kurzen Test. Ablauf ist dann genau Signierzeit + Tage × 24 h (UTC); Vorschau und Ergebnis zeigen ihn mit Uhrzeit.
 5. Das Ausgabeprotokoll gelegentlich als JSONL exportieren.
 
 Nach 5 Minuten ohne Bedienung und beim Verlassen der Seite sperrt sich der Schlüssel; zum Signieren wieder entsperren.
@@ -40,7 +41,7 @@ timerd license import virtualtimer-license-response-….json
 | Schritt | Vorbild im Produkt |
 |---|---|
 | License Request File lesen: höchstens 16 KiB, strenges JSON (exakte Feldnamen, keine doppelten Schlüssel, keine unbekannten Felder, nichts nach dem Wert), `created` in UTC mit `Z`, Installations-ID, Referenz bis 80 Zeichen, Wünsche | `license.ParseRequest`, `license.DecodeStrict` (AL-15, AL-16) |
-| Formular vorbelegt mit den Wünschen, Käufer ohne Vorauswahl; Kunde bis 120 Zeichen ohne Steuerzeichen, Kundennummer `K-` bei Privatkäufern (EF-11); Laufzeit 1–120, Updates 0–120, Plätze 1–9999, Pakete, Kontingent `Kennung:Anzahl` | `licensectl serve` (`prefill`, `formInput`), `issue()` |
+| Formular vorbelegt mit den Wünschen, Käufer ohne Vorauswahl; Kunde bis 120 Zeichen ohne Steuerzeichen, Kundennummer `K-` bei Privatkäufern (EF-11); Laufzeit 1–120 Monate (hier zusätzlich 1–366 Tage, siehe unten), Updates 0–120, Plätze 1–9999, Pakete, Kontingent `Kennung:Anzahl` | `licensectl serve` (`prefill`, `formInput`), `issue()` |
 | Inhalt: gültig ab 24 h vor der Ausstellung (N-5), Laufzeit ab Ausstellung, Felder und Kodierung wie `json.Marshal`, Signatur Ed25519 über genau diese Bytes, Hülle wie `json.MarshalIndent`; Selbstprüfung | `license.Encode`, `license.Verify`, `issue()` |
 | Dateiname `virtualtimer-license-response-<8 Zeichen Installations-ID>-<JJJJMMTT>.json` | `license.ResponseFileName` |
 | Ausgabeprotokoll als JSON-Zeilen, Kontingent über verschiedene Installationen, erst buchen, dann die Datei; je Vorschau höchstens eine Lizenz | `ledgerEntry`, `checkContingent`, `publish`; Formular-Token in `serve` |
@@ -54,6 +55,7 @@ Die Gegenprobe zeigt: Mit denselben Werten, derselben Lizenz-ID und demselben Ze
 - **Ungültiges UTF-8** im License Request File ist ein Fehler. Go ersetzt es still durch U+FFFD; `timerd` schreibt es nie.
 - **Ausgabeprotokoll ohne `issuedBy` und `licensectlVersion`:** Der Browser kennt kein Konto des Betriebssystems, und es ist kein `licensectl`. `mode` ist immer `test`. `licensectl` liest die exportierte Datei (geprüft mit einem Kontingent).
 - Keine Option `-wie-angefragt`: Das Formular ist wie in `licensectl serve` mit den Wünschen vorbelegt.
+- **Laufzeit in Tagen** (Aufgabe 206): `licensectl` kennt nur Monate (`-months`, `time.AddDate`). Das Format bleibt unverändert: Die Lizenz `timerd-license/1` trägt keine Laufzeit, nur `validUntil`; `license.Verify` verlangt bei einer Laufzeitlizenz nur `validUntil` nach `validFrom`. Hier ist `validUntil` = Ausstellung + Tage × 24 h (in UTC dasselbe wie `AddDate(0, 0, Tage)`), 1 bis 366 Tage; gültig ab 24 h vor der Ausstellung wie immer. Die Protokollzeile hat dieselben Felder wie bei Monaten. `timerd` bewertet nur `validUntil` (`license.Evaluate`): Bis 30 Tage Laufzeit steht die Lizenz von Anfang an im Zustand „Warnung“ (`warning`, Warnung 30 Tage vor dem Ablauf, L-12), nach dem Ablauf folgen 14 Tage Kulanz und danach die Kennzeichnung „Demo“ im Vollbild; Timer und Pakete laufen weiter (L-05). Ein Bytevergleich mit `licensectl sign` ist mangels Option für Tage nicht möglich; die Gegenprobe zeigt: gleicher signierter Inhalt und gleiche Protokollzeile bis auf `validUntil`, `licensectl verify` liest den erwarteten Ablauf, `timerd license import` nimmt die Lizenz an und zeigt das Ablaufdatum.
 
 ## Sicherheitsmodell
 
@@ -73,7 +75,7 @@ Die Gegenprobe zeigt: Mit denselben Werten, derselben Lizenz-ID und demselben Ze
 - **Gemeinsamer Ursprung:** Alle Pages-Seiten eines GitHub-Kontos teilen sich `https://<konto>.github.io` und damit IndexedDB. Eine andere Seite desselben Kontos könnte den verschlüsselten Datensatz und das Ausgabeprotokoll lesen. Abhilfe: keine weiteren Pages-Seiten im Konto, eine eigene Domain, oder offline nutzen.
 - **Datenverlust:** Der Browser kann die Daten bei Platzmangel löschen. Safari löscht nach Angaben von WebKit (2020, nicht erneut geprüft) skriptbare Daten von Websites nach 7 Tagen ohne Nutzung, nicht aber bei Web-Apps auf dem Home-Bildschirm. Testschlüssel sind Wegwerfschlüssel; das Ausgabeprotokoll regelmäßig exportieren.
 - **Speicher von JavaScript:** Texte lassen sich nicht sicher löschen. Beim Anlegen oder Importieren liegt der Schlüssel kurz im Speicher der Seite, ebenso die Passphrase bis zur Speicherbereinigung. Bytefelder werden überschrieben.
-- **Uhr:** Ausstellung und Laufzeit folgen der Uhr des Geräts; die Vorschau zeigt sie.
+- **Uhr:** Ausstellung und Laufzeit folgen der Uhr des Geräts; die Vorschau zeigt sie. Bei kurzen Laufzeiten in Tagen wirkt eine falsch gestellte Uhr entsprechend stärker.
 - Keine Zusage absoluter Sicherheit. Das Werkzeug ist für Testlizenzen gemacht; deren Missbrauch wirkt nur in Testbuilds.
 
 ## Browser-Unterstützung
@@ -103,7 +105,7 @@ Ohne Ed25519 meldet die Seite das beim Start und bleibt gesperrt.
 |---|---|
 | `node --test` | Unit-Tests: strenges JSON und Ausgabe wie Go, License Request File (Grenzfälle aus Läufen von `license.ParseRequest`), Eingaben, Inhalt und Signatur, Ausgabeprotokoll, Kontingent, Schlüsseldatei, Verschlüsselung, CSP und Seite, Kontraste |
 | `node tools/mutationsproben.mjs` | baut bekannte Fehler in eine Kopie ein (z. B. Kennung ohne `test-`, Signatur über falsche Bytes, Feld in anderer Schreibweise, falsche Passphrase entsperrt) und erwartet rote Tests |
-| `sh tools/gegenprobe.sh` | baut `licensectl` und `timerd` aus dem Produkt (`git archive`, Toolchain aus `go.mod`) und prüft: Import einer `keygen`-Datei, `licensectl verify`, `timerd license import`, Bytegleichheit mit `licensectl sign`, Grenzfälle im Vergleich, Testvektoren, Ausgabeprotokoll in `licensectl`; danach den Browser-Test |
+| `sh tools/gegenprobe.sh` | baut `licensectl` und `timerd` aus dem Produkt (`git archive`, Toolchain aus `go.mod`) und prüft: Import einer `keygen`-Datei, `licensectl verify`, `timerd license import`, Bytegleichheit mit `licensectl sign`, Grenzfälle im Vergleich, Testvektoren, Ausgabeprotokoll in `licensectl`, Laufzeit in Tagen (1, 3, 366) in `licensectl verify` und `timerd`; danach den Browser-Test |
 | `node tests/browser.mjs` | Browser-Test bei 390 px in Chromium (auch `file://`) und WebKit mit dem vorinstallierten Playwright; Aufruf mit Umgebung über die Gegenprobe |
 
 Die Gegenprobe braucht ein Produkt-Repository daneben (`PRODUKT_REPO`, Standard `../virtual-timer-projektstruktur-v3`) mit `origin/main` (`PRODUKT_REF`) sowie Go mit Zugriff auf die Toolchain aus `go.mod`. Arbeitsdateien entstehen außerhalb der Repositories und werden gelöscht.

@@ -9,7 +9,11 @@
 //      Ausgabeprotokoll (ohne issuedBy, licensectlVersion);
 //   d  Gegenüberstellung der Prüfung des License Request File mit licensectl sign an Grenzfällen;
 //   e  Testvektoren des Produkts nachrechnen (Inhalt neu kodiert, Signatur aus dem Seed);
-//   f  Ausgabeprotokoll des Werkzeugs in licensectl: Kontingent wird gezählt.
+//   f  Ausgabeprotokoll des Werkzeugs in licensectl: Kontingent wird gezählt (auch mit einer Zeile
+//      einer Lizenz mit Laufzeit in Tagen);
+//   g  Laufzeit in Tagen (Aufgabe 206, licensectl kennt nur Monate): licensectl verify liest
+//      validUntil = Ausstellung + Tage × 24 h, timerd nimmt die Lizenz an und zeigt das Ablaufdatum,
+//      Inhalt und Protokollzeile gleichen licensectl sign bis auf validUntil.
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -49,7 +53,7 @@ async function toolKey(material) {
 }
 
 function form(over) {
-  return lizenz.checkForm({ buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '12', updates: '12', seats: '1', packages: [], contingent: '', ...over });
+  return lizenz.checkForm({ buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', unit: 'months', months: '12', updates: '12', seats: '1', packages: [], contingent: '', ...over });
 }
 
 // signGo ruft licensectl sign mit denselben Werten wie das Formular auf.
@@ -140,6 +144,48 @@ check('b', 'timerd weist eine veränderte Lizenz ab', impBad.status !== 0, impBa
 const status = run(bin('timerd'), ['license', 'status'], { env: timerdEnv(dataDir) });
 check('b', 'timerd license status: weiterhin gültig mit Lizenz A', /Zustand:\s+valid/.test(status.out) && status.out.includes(issuedA.payload.licenseId), status.out);
 
+// ---------- g: Laufzeit in Tagen (Aufgabe 206) ----------
+// Nach b: Die Einspielungen ersetzen die Lizenz im Datenverzeichnis von b.
+const DAY_MS = 24 * 3600 * 1000;
+for (const days of [366, 3, 1]) {
+  const issued = await lizenz.issue(keyB, req, lizenz.checkForm({ ...v1, unit: 'days', days: String(days) }),
+    { now: new Date(), idBytes: globalThis.crypto.getRandomValues(new Uint8Array(8)), subtle });
+  const want = gojson.formatTime(new Date(issued.payload.issued.getTime() + days * DAY_MS));
+  const label = days + (days === 1 ? ' Tag' : ' Tage');
+  const file = out('g-' + days + '-' + issued.fileName);
+  writeFileSync(file, issued.bytes);
+  const gv = run(bin('licensectl'), ['verify', '-keys', entryB, file]);
+  check('g', label + ': licensectl verify nimmt an, validUntil ' + want + ' = Ausstellung + ' + days + ' × 24 h',
+    gv.status === 0 && JSON.parse(gv.out).validUntil === want, gv.out + gv.err);
+  const gi = run(bin('timerd'), ['license', 'import', file], { env: timerdEnv(dataDir) });
+  // L-12: Warnung ab 30 Tagen vor dem Ablauf, also bei kurzen Laufzeiten von Anfang an
+  const state = days <= 30 ? 'warning' : 'valid';
+  check('g', label + ': timerd license import nimmt an, Zustand ' + state + ', Gültig bis ' + want.slice(0, 10),
+    gi.status === 0 && new RegExp('Zustand:\\s+' + state + '\\n').test(gi.out) && new RegExp('Gueltig bis:\\s+' + want.slice(0, 10) + '\\n').test(gi.out) &&
+    gi.out.includes(issued.payload.licenseId), gi.out + gi.err);
+}
+{
+  // gleiche Lizenz-ID und Ausstellung wie eine Event-Lizenz aus licensectl sign
+  const ledgerG = out('ausgabeprotokoll-tage.jsonl');
+  const goFile = out('g-go.json');
+  const g = signGo({ ...v1, months: '1' }, reqFile, goFile, ledgerG);
+  if (g.status !== 0) {
+    check('g', 'licensectl sign (Event-Lizenz als Vergleich)', false, g.err);
+  } else {
+    const goBytes = new Uint8Array(readFileSync(goFile));
+    const fixed = fromGo(goBytes);
+    const mine = await lizenz.issue(keyA, req, lizenz.checkForm({ ...v1, unit: 'days', days: '3' }), { ...fixed, subtle });
+    const want = gojson.formatTime(new Date(fixed.now.getTime() + 3 * DAY_MS));
+    const swap = (text) => text.replace(/"validUntil":"[^"]+"/, '"validUntil":"' + want + '"');
+    const payloadText = (text) => kodierung.fromUtf8(kodierung.fromBase64url(JSON.parse(text).payload));
+    const goPayload = payloadText(kodierung.fromUtf8(goBytes));
+    const myPayload = payloadText(mine.text);
+    check('g', '3 Tage: signierter Inhalt wie licensectl sign bis auf validUntil', swap(goPayload) === myPayload, '\nGo:   ' + goPayload + '\nhier: ' + myPayload);
+    const goLine = stripGoOnly(lastLine(ledgerG));
+    check('g', '3 Tage: Zeile im Ausgabeprotokoll wie licensectl bis auf validUntil', swap(goLine) === mine.ledgerLine, '\nGo:   ' + goLine + '\nhier: ' + mine.ledgerLine);
+  }
+}
+
 // ---------- c: Bytegleichheit mit licensectl sign ----------
 const crafted = (tail, id) => '{"format":"timerd-license-request/1","installationId":"' + (id || randomHex(16)) + '"' + tail;
 const reqSpecial = crafted(',"features":{"z":"1","Z":"2","é":"<&>","\\ue000":"\\u2028","\\ud83d\\ude00":"\\"\\\\","\\ud800":"x","a":null,"10":"9","9":"10"},' +
@@ -168,7 +214,7 @@ for (const [i, [name, request, values]] of variants.entries()) {
   const goBytes = new Uint8Array(readFileSync(goFile));
   const fixed = fromGo(goBytes);
   const r = lizenz.parseRequest(new Uint8Array(readFileSync(file)));
-  const mine = await lizenz.issue(keyA, r, lizenz.checkForm(values), { ...fixed, subtle });
+  const mine = await lizenz.issue(keyA, r, lizenz.checkForm({ unit: 'months', ...values }), { ...fixed, subtle });
   check('c', name + ': License Response File Byte für Byte gleich', kodierung.equal(mine.bytes, goBytes),
     '\nGo:   ' + kodierung.fromUtf8(goBytes) + '\nhier: ' + mine.text);
   const goLine = stripGoOnly(lastLine(ledgerGo));
@@ -280,7 +326,9 @@ check('e', vectors + ' gültige Lizenzen aus den Testvektoren nachgerechnet', ve
 const ids = [randomHex(16), randomHex(16), randomHex(16)];
 const lines = [];
 for (const id of ids.slice(0, 2)) {
-  const r = await lizenz.issue(keyA, lizenz.parseRequest(kodierung.utf8(crafted('}', id))), form({ contingent: 'GP-2:2' }),
+  // erste Zeile mit Laufzeit in Tagen (Aufgabe 206): licensectl liest sie wie jede andere
+  const values = id === ids[0] ? { contingent: 'GP-2:2', unit: 'days', days: '3' } : { contingent: 'GP-2:2' };
+  const r = await lizenz.issue(keyA, lizenz.parseRequest(kodierung.utf8(crafted('}', id))), form(values),
     { now: new Date(), idBytes: globalThis.crypto.getRandomValues(new Uint8Array(8)), subtle });
   lizenz.checkContingent(lizenz.readLedger(lines), { id: 'GP-2', total: 2 }, id);
   lines.push(r.ledgerLine);

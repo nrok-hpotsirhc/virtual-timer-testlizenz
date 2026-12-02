@@ -146,10 +146,21 @@
           <label><input type="radio" name="art" value="perpetual">Dauerlizenz</label>
         </div>
       </fieldset>
+      <fieldset class="field" id="feld-einheit">
+        <legend class="lbl">Laufzeit in</legend>
+        <div class="segmented">
+          <label><input type="radio" name="einheit" value="months">Monaten</label>
+          <label><input type="radio" name="einheit" value="days">Tagen</label>
+        </div>
+      </fieldset>
       <div class="grid">
         <div class="field" id="feld-monate">
           <label for="monate">Laufzeit in Monaten (Event-Lizenz: 1)</label>
           <input class="input num" id="monate" type="number" inputmode="numeric" min="1" max="120">
+        </div>
+        <div class="field" id="feld-tage" hidden>
+          <label for="tage">Laufzeit in Tagen (1 bis 366, je 24 h)</label>
+          <input class="input num" id="tage" type="number" inputmode="numeric" min="1" max="366">
         </div>
         <div class="field" id="feld-updates" hidden>
           <label for="updates">Updates der Dauerlizenz in Monaten (0: ohne Ende)</label>

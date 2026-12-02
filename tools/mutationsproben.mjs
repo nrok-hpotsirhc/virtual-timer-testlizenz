@@ -53,6 +53,24 @@ const mutations = [
     to: "kodierung.utf8(passphrase.normalize('NFC').slice(0, 8))",
   },
   {
+    name: 'Laufzeit in Tagen als Monate gerechnet (Aufgabe 206)',
+    file: 'js/lizenz.js',
+    from: 'return input.days > 0 ? new Date(t.getTime() + input.days * DAY_MS) : addMonths(t, input.months);',
+    to: 'return input.days > 0 ? addMonths(t, input.days) : addMonths(t, input.months);',
+  },
+  {
+    name: 'Laufzeit in Tagen ohne Obergrenze (Aufgabe 206)',
+    file: 'js/lizenz.js',
+    from: 'if (days === null || days < 1 || days > MAX_DAYS)',
+    to: 'if (days === null || days < 1)',
+  },
+  {
+    name: 'ohne gewählte Einheit still in Monaten ausgestellt (Aufgabe 206)',
+    file: 'js/lizenz.js',
+    from: '} else if (type === TYPE_SUBSCRIPTION && v.unit === UNIT_MONTHS) {',
+    to: '} else if (type === TYPE_SUBSCRIPTION) {',
+  },
+  {
     name: 'Schlüsseldatei ohne Kennungszeile angenommen (AL-18)',
     file: 'js/schluessel.js',
     from: 'if (kid === null) {',

@@ -3,9 +3,10 @@
 // von timerd hochladen, Vorschau, signieren, License Response File herunterladen und mit
 // licensectl verify prüfen; Ausgabeprotokoll exportieren; Sperre nach Inaktivität und beim
 // Verlassen; Schlüssel löschen; Schlüsseldatei aus licensectl keygen importieren und die Lizenz in
-// timerd einspielen. Dazu: keine externen Anfragen (gemessen), CSP wirksam, nichts im Web Storage,
-// keine Passphrase in IndexedDB, Zielgrößen, kein waagerechter Überlauf (390 und 360 px), Fokus,
-// helles und dunkles Schema. Chromium zusätzlich von file://.
+// timerd einspielen; Lizenz mit Laufzeit in Tagen (Aufgabe 206) ausstellen und in timerd einspielen.
+// Dazu: keine externen Anfragen (gemessen), CSP wirksam, nichts im Web Storage, keine Passphrase in
+// IndexedDB, Zielgrößen, kein waagerechter Überlauf (390 und 360 px), Fokus, helles und dunkles
+// Schema. Chromium zusätzlich von file://.
 //
 // Aufruf über tools/gegenprobe.sh oder direkt mit
 //   LICENSECTL=… TIMERD=… SCHLUESSELDATEI=… SCHLUESSEL_A=kid:base64 GEGENPROBE_DIR=… node tests/browser.mjs
@@ -117,26 +118,41 @@ async function download(page, button, dir) {
   return file;
 }
 
-async function issue(page, reqFile, engine, dir, label) {
+// issue stellt über das Formular aus; mit days als Laufzeit in Tagen (Aufgabe 206).
+async function issue(page, reqFile, engine, dir, label, days) {
   await page.locator('#anfrage').setInputFiles(reqFile);
   await page.locator('#f-werte').waitFor({ state: 'visible' });
   const pre = await page.evaluate(() => ({
     buyer: [...document.querySelectorAll('input[name="kaeufer"]')].some((r) => r.checked),
     art: document.querySelector('input[name="art"]:checked')?.value,
+    einheit: document.querySelector('input[name="einheit"]:checked')?.value,
+    tageVerborgen: document.getElementById('feld-tage').hidden,
     monate: document.getElementById('monate').value,
     plaetze: document.getElementById('plaetze').value,
     pakete: [...document.querySelectorAll('input[name="pakete"]:checked')].map((c) => c.value).join(),
   }));
   check(engine, label + ': vorbelegt mit den Wünschen, Käufer ohne Vorauswahl', !pre.buyer && pre.art === 'subscription' && pre.monate === '12' &&
-    pre.plaetze === '3' && pre.pakete === 'trp,mtdoe', JSON.stringify(pre));
+    pre.einheit === 'months' && pre.tageVerborgen && pre.plaetze === '3' && pre.pakete === 'trp,mtdoe', JSON.stringify(pre));
   await page.locator('#f-werte button[type="submit"]').tap();
   check(engine, label + ': ohne Käufer keine Vorschau', /Käufer wählen/.test(await page.locator('#werte-fehler').textContent()));
   await page.locator('label.choice', { hasText: 'Firma' }).tap();
   await page.locator('#kunde').fill('Hardwaretest');
+  if (days) {
+    await page.locator('.segmented label', { hasText: 'Tagen' }).tap();
+    const shown = await page.evaluate(() => [document.getElementById('feld-tage').hidden, document.getElementById('feld-monate').hidden]);
+    check(engine, label + ': „Tagen“ zeigt das Feld für Tage statt Monate', shown[0] === false && shown[1] === true, JSON.stringify(shown));
+    const l = await layout(page);
+    check(engine, label + ': Zielgrößen ab 44 px, kein Überlauf (Feld für Tage, ' + l.n + ' Elemente)', l.problems.length === 0, l.problems.join('; '));
+    await page.locator('#tage').fill('367');
+    await page.locator('#f-werte button[type="submit"]').tap();
+    check(engine, label + ': 367 Tage abgewiesen', /1 bis 366 Tage/.test(await page.locator('#werte-fehler').textContent()));
+    await page.locator('#tage').fill(String(days));
+  }
   await page.locator('#f-werte button[type="submit"]').tap();
   await page.locator('#s-vorschau').waitFor({ state: 'visible' });
   const facts = await page.locator('#vorschau-fakten').textContent();
-  check(engine, label + ': Vorschau zeigt die Werte', /Firma Hardwaretest/.test(facts) && /Laufzeitlizenz 12 Monate/.test(facts) && /TRP, Anzeigen-Master/.test(facts), facts);
+  const art = days ? 'Laufzeitlizenz ' + days + ' Tage' : 'Laufzeitlizenz 12 Monate';
+  check(engine, label + ': Vorschau zeigt die Werte', /Firma Hardwaretest/.test(facts) && facts.includes(art) && /TRP, Anzeigen-Master/.test(facts), facts);
   await page.locator('#b-signieren').tap();
   await page.locator('#s-fertig').waitFor({ state: 'visible', timeout: 20000 });
   const file = await download(page, '#b-herunterladen', dir);
@@ -290,6 +306,21 @@ async function flow(engine, browserType, base) {
     const imp = run(TIMERD, ['license', 'import', fileA], { env: { ...process.env, TIMERD_DATA_DIR: dataA, TIMERD_HTTP_ADDR: '127.0.0.1:9' } });
     check(tag, 'timerd license import nimmt die Lizenz aus dem Browser an', imp.status === 0 && /Zustand:\s+valid/.test(imp.out) && /Pakete:\s+trp, mtdoe/.test(imp.out), imp.out + imp.err);
     check(tag, 'Ausgabeprotokoll zeigt 2 Einträge', /^2 Einträge/.test(await page.locator('#protokoll-anzahl').textContent()));
+
+    // Laufzeit in Tagen (Aufgabe 206): 3 Tage, in timerd einspielen, Ablauf wie angezeigt
+    await page.locator('#b-naechste').tap();
+    const fileT = await issue(page, reqA, tag, path.join(dir, 'tage'), 'Lizenz mit Laufzeit 3 Tage', 3);
+    const pT = JSON.parse(Buffer.from(JSON.parse(readFileSync(fileT, 'utf8')).payload, 'base64url').toString('utf8'));
+    const untilT = new Date(Date.parse(pT.issued) + 3 * 24 * 3600 * 1000).toISOString().replace('.000Z', 'Z');
+    check(tag, '3 Tage: validUntil = Ausstellung + 72 h', pT.validUntil === untilT && pT.type === 'subscription', JSON.stringify(pT));
+    const doneT = await page.locator('#fertig-fakten').textContent();
+    check(tag, '3 Tage: Anzeige mit Ablauf in UTC', doneT.includes('Laufzeitlizenz 3 Tage, gültig bis ' + untilT.slice(0, 10) + ' ' + untilT.slice(11, 16) + ' UTC'), doneT);
+    const verT = run(LICENSECTL, ['verify', '-keys', ENTRY_A, fileT]);
+    check(tag, '3 Tage: licensectl verify nimmt an, gleicher Ablauf', verT.status === 0 && JSON.parse(verT.out).validUntil === untilT, verT.out + verT.err);
+    const impT = run(TIMERD, ['license', 'import', fileT], { env: { ...process.env, TIMERD_DATA_DIR: dataA, TIMERD_HTTP_ADDR: '127.0.0.1:9' } });
+    check(tag, '3 Tage: timerd license import nimmt an (Zustand warning, L-12), Gültig bis ' + untilT.slice(0, 10),
+      impT.status === 0 && /Zustand:\s+warning\n/.test(impT.out) && new RegExp('Gueltig bis:\\s+' + untilT.slice(0, 10) + '\\n').test(impT.out), impT.out + impT.err);
+    check(tag, 'Ausgabeprotokoll zeigt 3 Einträge', /^3 Einträge/.test(await page.locator('#protokoll-anzahl').textContent()));
 
     // beschädigter Datensatz: Hinweis statt Blockade, ein neuer Schlüssel ersetzt ihn
     await page.evaluate(() => new Promise((resolve, reject) => {
