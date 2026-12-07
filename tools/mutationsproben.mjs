@@ -59,6 +59,30 @@ const mutations = [
     to: 'return input.days > 0 ? addMonths(t, input.days) : addMonths(t, input.months);',
   },
   {
+    name: 'Monatsende nicht begrenzt, Überlauf in den Folgemonat (Aufgabe 459)',
+    file: 'js/lizenz.js',
+    from: 'Math.min(t.getUTCDate(), last)',
+    to: 't.getUTCDate()',
+  },
+  {
+    name: 'Monatsende um einen Tag zu früh begrenzt (Aufgabe 459)',
+    file: 'js/lizenz.js',
+    from: 'Math.min(t.getUTCDate(), last)',
+    to: 'Math.min(t.getUTCDate(), last - 1)',
+  },
+  {
+    name: 'Uhrzeit bei der Monatsrechnung verloren (Aufgabe 459)',
+    file: 'js/lizenz.js',
+    from: 't.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds());\n  }\n\n  // validUntilFor',
+    to: '0, 0, 0);\n  }\n\n  // validUntilFor',
+  },
+  {
+    name: 'Update-Zeitraum ohne Monatsbegrenzung (Aufgabe 459)',
+    file: 'js/lizenz.js',
+    from: 'addMonths(t, input.updateMonths) : undefined',
+    to: 'utcDate(t.getUTCFullYear(), t.getUTCMonth() + input.updateMonths, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds()) : undefined',
+  },
+  {
     name: 'Laufzeit in Tagen ohne Obergrenze (Aufgabe 206)',
     file: 'js/lizenz.js',
     from: 'if (days === null || days < 1 || days > MAX_DAYS)',
