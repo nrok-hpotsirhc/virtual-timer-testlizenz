@@ -6,8 +6,7 @@
    - Lizenz kodieren wie license.Encode: Inhalt mit json.Marshal, Signatur Ed25519 über genau diese
      Bytes, Hülle mit json.MarshalIndent;
    - Zeile des Ausgabeprotokolls wie ledgerEntry in licensectl.
-   Abweichung, bewusst strenger: ungültiges UTF-8 im License Request File ist ein Fehler (Go ersetzt
-   es still; timerd schreibt es nie).
+   Ungültiges UTF-8 im License Request File ist ein Fehler, wie seit Aufgabe 465 im Produkt.
    Aufgabe 466 (ADR-0004 N-12 und N-13, docs/formate/anfrage.md 2 und 3): Feld hardware im License
    Request File lesen und prüfen (3.1, ohne Nachrechnen gegen die Fingerabdrücke; das verlangt die
    Spezifikation nur von licensectl), Paket anzeige (nur allein, ein Platz) im Wunsch und bei der
@@ -147,7 +146,10 @@
     }
     const date = new Date(utcDate(y, mo - 1, d, h, mi, s).getTime() - offset);
     const ms = m[7] ? Number(('0.' + m[7]).slice(0, 5)) * 1000 : 0;
-    return { date: new Date(date.getTime() + Math.floor(ms)), utc: m[8] === 'Z' };
+    // frac: Bruchteil der Sekunde wie ihn time.Time.MarshalJSON schreibt (höchstens 9 Stellen, ohne
+    // nachlaufende Nullen), für requestCreated im Ausgabeprotokoll.
+    const frac = m[7] ? m[7].slice(0, 9).replace(/0+$/, '') : '';
+    return { date: new Date(date.getTime() + Math.floor(ms)), utc: m[8] === 'Z', frac };
   }
 
   // addMonths: Kalendermonate wie license.AddMonthsClamped im Produkt (Aufgabe 459): gleicher Tag des
@@ -561,10 +563,27 @@
 
   // ---------- Ausgabeprotokoll ----------
 
-  // ledgerLine wie die Zeile, die licensectl in der Betriebsart test schreibt (ledgerEntry). Es fehlen
-  // issuedBy (Konto des Betriebssystems, im Browser unbekannt) und licensectlVersion (kein licensectl).
-  // Bei Privatkäufern ohne Referenz (EF-11).
-  function ledgerLine(payload, input, kid, req) {
+  // requestCreatedText wie time.Time.MarshalJSON von req.Created in licensectl: ohne Angabe der Nullwert
+  // (0001-01-01T00:00:00Z), mit Bruchteil der Sekunde wie angegeben.
+  function requestCreatedText(created) {
+    if (!created) return '0001-01-01T00:00:00Z';
+    const whole = new Date(Math.floor(created.date.getTime() / 1000) * 1000);
+    const text = JSON.parse(gojson.marshal(whole));
+    return created.frac ? text.slice(0, -1) + '.' + created.frac + 'Z' : text;
+  }
+
+  // sha256Hex: Lizenzprüfsumme wie license.Checksum (SHA-256 der signierten Payload-Bytes, hex klein).
+  async function sha256Hex(bytes, subtle) {
+    const d = new Uint8Array(await subtle.digest('SHA-256', bytes));
+    return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  // ledgerLine wie die Zeile, die licensectl in der Betriebsart test schreibt (ledgerEntry), auch in
+  // der Reihenfolge der Felder. Es fehlen issuedBy (Konto des Betriebssystems, im Browser unbekannt) und
+  // licensectlVersion (kein licensectl). Bei Privatkäufern ohne Referenz (EF-11). Ab Aufgabe 466b
+  // requestCreated, requestVersion, hardware (nur Positivliste) und licenseChecksum (ADR-0005 Nachtrag 460).
+  function ledgerLine(payload, input, kid, req, checksum) {
+    const known = req.hardware ? HARDWARE_NAMES.filter(([k]) => req.hardware.has(k)) : [];
     return gojson.marshal({
       time: payload.issued,
       licenseId: payload.licenseId,
@@ -580,6 +599,10 @@
       contingent: input.contingent ? input.contingent.id : undefined,
       features: req.features && req.features.size > 0 ? req.features : undefined,
       mode: MODE_TEST,
+      requestCreated: requestCreatedText(req.created),
+      requestVersion: req.version === '' ? undefined : req.version,
+      hardware: known.length > 0 ? new Map(known.map(([k]) => [k, req.hardware.get(k)])) : undefined,
+      licenseChecksum: checksum,
     });
   }
 
@@ -641,7 +664,7 @@
       text: encoded.text,
       bytes: encoded.bytes,
       fileName: responseFileName(payload.installationId, payload.issued),
-      ledgerLine: ledgerLine(payload, input, key.kid, req),
+      ledgerLine: ledgerLine(payload, input, key.kid, req, await sha256Hex(encoded.payloadBytes, opts.subtle)),
     };
   }
 

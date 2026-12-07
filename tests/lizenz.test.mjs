@@ -309,12 +309,12 @@ test('Zeile des Ausgabeprotokolls wie ledgerEntry (Betriebsart test)', async () 
   const input = lizenz.checkForm(form({ customer: 'Hardwaretest <&>', seats: '3', packages: ['trp', 'mtdoe'], contingent: 'V-2026-01:5' }));
   const r = await lizenz.issue(key, REQ1(), input, { now: NOW, idBytes: ID1, subtle });
   assert.equal(r.ledgerLine,
-    '{"time":"2026-11-18T10:00:00Z","licenseId":"L-0123456789abcdef","kid":"test-einheit","customer":"Hardwaretest \\u003c\\u0026\\u003e","installationId":"0123456789abcdef0123456789abcdef","reference":"Gegenprobe","type":"subscription","validUntil":"2027-11-18T10:00:00Z","seats":3,"packages":["trp","mtdoe"],"contingent":"V-2026-01","features":{"cpu.model":"a","mem.gib":"b"},"mode":"test"}');
+    '{"time":"2026-11-18T10:00:00Z","licenseId":"L-0123456789abcdef","kid":"test-einheit","customer":"Hardwaretest \\u003c\\u0026\\u003e","installationId":"0123456789abcdef0123456789abcdef","reference":"Gegenprobe","type":"subscription","validUntil":"2027-11-18T10:00:00Z","seats":3,"packages":["trp","mtdoe"],"contingent":"V-2026-01","features":{"cpu.model":"a","mem.gib":"b"},"mode":"test","requestCreated":"0001-01-01T00:00:00Z","licenseChecksum":"b6b11eae2b7ce733270ae9917ea3f0a9bb76c5c315bc3fcd37bedd7c5f38923e"}');
   // Privatkäufer: keine Referenz im Protokoll (EF-11); ohne Merkmale kein Feld features
   const priv = lizenz.checkForm(form({ buyer: 'privat', customer: 'K-7', type: 'perpetual', updates: '0' }));
   const r2 = await lizenz.issue(key, parse(',"reference":"Freitext des Käufers"}'), priv, { now: NOW, idBytes: ID1, subtle });
   assert.equal(r2.ledgerLine,
-    '{"time":"2026-11-18T10:00:00Z","licenseId":"L-0123456789abcdef","kid":"test-einheit","customer":"K-7","installationId":"0123456789abcdef0123456789abcdef","type":"perpetual","seats":1,"packages":null,"mode":"test"}');
+    '{"time":"2026-11-18T10:00:00Z","licenseId":"L-0123456789abcdef","kid":"test-einheit","customer":"K-7","installationId":"0123456789abcdef0123456789abcdef","type":"perpetual","seats":1,"packages":null,"mode":"test","requestCreated":"0001-01-01T00:00:00Z","licenseChecksum":"dbc08a7eacee155624ffe3647d9da86e0af177f7067e5ffe98cd8946c8784e9d"}');
 });
 
 test('Kontingent wie checkContingent; beschädigtes Protokoll bricht ab', () => {

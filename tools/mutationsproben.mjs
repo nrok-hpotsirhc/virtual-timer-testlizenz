@@ -11,6 +11,36 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const mutations = [
   {
+    name: 'Protokoll: requestCreated ohne Bruchteil der Sekunde (466b)',
+    file: 'js/lizenz.js',
+    from: "return created.frac ? text.slice(0, -1) + '.' + created.frac + 'Z' : text;",
+    to: 'return text;',
+  },
+  {
+    name: 'Protokoll: requestVersion fehlt (466b)',
+    file: 'js/lizenz.js',
+    from: "requestVersion: req.version === '' ? undefined : req.version,",
+    to: 'requestVersion: undefined,',
+  },
+  {
+    name: 'Protokoll: hardware mit unbekannten Schlüsseln (466b)',
+    file: 'js/lizenz.js',
+    from: 'new Map(known.map(([k]) => [k, req.hardware.get(k)]))',
+    to: 'new Map(Array.from(req.hardware))',
+  },
+  {
+    name: 'Protokoll: licenseChecksum über die ganze Hülle statt der Payload-Bytes (466b)',
+    file: 'js/lizenz.js',
+    from: 'await sha256Hex(encoded.payloadBytes, opts.subtle)',
+    to: 'await sha256Hex(encoded.bytes, opts.subtle)',
+  },
+  {
+    name: 'Protokoll: licenseChecksum fehlt (466b)',
+    file: 'js/lizenz.js',
+    from: '      licenseChecksum: checksum,',
+    to: '      licenseChecksum: undefined,',
+  },
+  {
     name: 'Kennung ohne test- angenommen',
     file: 'js/lizenz.js',
     from: "return typeof kid === 'string' && kid.startsWith(TEST_KEY_PREFIX);",

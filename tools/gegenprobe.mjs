@@ -19,6 +19,7 @@
 //      hardware und anzeige kennt, zusätzlich Entscheidung und License Response File Byte für Byte
 //      wie licensectl sign.
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -197,7 +198,13 @@ for (const days of [366, 3, 1]) {
     const myPayload = payloadText(mine.text);
     check('g', '3 Tage: signierter Inhalt wie licensectl sign bis auf validUntil', swap(goPayload) === myPayload, '\nGo:   ' + goPayload + '\nhier: ' + myPayload);
     const goLine = stripGoOnly(lastLine(ledgerG));
-    check('g', '3 Tage: Zeile im Ausgabeprotokoll wie licensectl bis auf validUntil', swap(goLine) === mine.ledgerLine, '\nGo:   ' + goLine + '\nhier: ' + mine.ledgerLine);
+    // Die Prüfsumme hängt am Inhalt und weicht mit validUntil ab: erst ohne sie vergleichen, dann
+    // die eigene gegen SHA-256 des eigenen Inhalts und die von licensectl gegen den Inhalt von licensectl.
+    const sumOf = (text) => createHash('sha256').update(kodierung.fromBase64url(JSON.parse(text).payload)).digest('hex');
+    const noSum = (text) => text.replace(/,"licenseChecksum":"[0-9a-f]{64}"}$/, '}');
+    check('g', '3 Tage: Zeile im Ausgabeprotokoll wie licensectl bis auf validUntil und Prüfsumme', swap(noSum(goLine)) === noSum(mine.ledgerLine), '\nGo:   ' + goLine + '\nhier: ' + mine.ledgerLine);
+    check('g', '3 Tage: licenseChecksum ist SHA-256 des signierten Inhalts (hier und bei licensectl)',
+      goLine.endsWith('"licenseChecksum":"' + sumOf(kodierung.fromUtf8(goBytes)) + '"}') && mine.ledgerLine.endsWith('"licenseChecksum":"' + sumOf(mine.text) + '"}'), '\nGo:   ' + goLine + '\nhier: ' + mine.ledgerLine);
   }
 }
 
@@ -287,11 +294,10 @@ corpus.push({ name: 'Format /2', bytes: kodierung.utf8(base.replace('/1"', '/2"'
 corpus.push({ name: 'größer als 16 KiB', bytes: kodierung.utf8(base + ',"version":"' + 'x'.repeat(16 << 10) + '"}') });
 const invalidUtf8 = kodierung.utf8(base + ',"reference":"X"}');
 invalidUtf8[invalidUtf8.length - 3] = 0xff;
-corpus.push({ name: 'ungültiges UTF-8 im Text (bewusst strenger)', bytes: invalidUtf8, stricter: true });
+corpus.push({ name: 'ungültiges UTF-8 im Text (Produkt und Werkzeug weisen ab)', bytes: invalidUtf8 });
 
 const ledgerD = out('ausgabeprotokoll-korpus.jsonl');
 let agree = 0;
-let deviations = 0;
 for (const [i, c] of corpus.entries()) {
   const file = out('d-' + i + '.json');
   writeFileSync(file, c.bytes);
@@ -305,11 +311,6 @@ for (const [i, c] of corpus.entries()) {
     err = e;
   }
   const goOk = g.status === 0;
-  if (c.stricter) {
-    check('d', c.name + ': Go nimmt an, Werkzeug weist ab', goOk && err !== null, 'Go ' + goOk + ', Werkzeug ' + (err ? err.message : 'angenommen'));
-    deviations++;
-    continue;
-  }
   if (goOk !== (err === null)) {
     check('d', c.name, false, 'Go ' + (goOk ? 'nimmt an' : 'weist ab: ' + g.err.trim()) + '; Werkzeug ' + (err ? 'weist ab: ' + err.message : 'nimmt an'));
     continue;
@@ -327,8 +328,8 @@ for (const [i, c] of corpus.entries()) {
   }
   agree++;
 }
-check('d', agree + ' von ' + (corpus.length - deviations) + ' Grenzfällen gleich entschieden (angenommene Byte für Byte gleich), ' + deviations + ' bewusst strenger',
-  agree === corpus.length - deviations, 'siehe Einzelbefunde');
+check('d', agree + ' von ' + corpus.length + ' Grenzfällen gleich entschieden (angenommene Byte für Byte gleich)',
+  agree === corpus.length, 'siehe Einzelbefunde');
 
 // ---------- e: Testvektoren des Produkts ----------
 const tv = path.join(work, 'src/docs/formate/testvektoren');

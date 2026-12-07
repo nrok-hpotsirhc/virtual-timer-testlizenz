@@ -159,9 +159,23 @@ test('issue: Lizenz mit anzeige, ein Platz, prüft sich selbst und trägt das Pa
   const v = await lizenz.verifyLicense(out.bytes, new Map([[KEY.kid, PUB]]), subtle);
   assert.deepEqual([v.payload.packages, v.payload.seats], [['anzeige'], 1]);
   assert.equal(JSON.parse(out.ledgerLine).packages[0], 'anzeige');
-  // hardware kommt nicht in die Lizenz (N-12): weder im Inhalt noch im Protokoll
+  // hardware kommt nicht in die Lizenz (N-12); ins Protokoll nur die Positivliste (Aufgabe 466b)
   assert.ok(!kodierung.fromUtf8(v.payloadBytes).includes('arm64'));
-  assert.ok(!out.ledgerLine.includes('arm64'));
+  assert.deepEqual(JSON.parse(out.ledgerLine).hardware, { 'cpu.arch': 'arm64' });
+});
+
+test('Protokollzeile: requestCreated, requestVersion, hardware (Positivliste) und licenseChecksum in Reihenfolge wie ledgerEntry', async () => {
+  const tail = ',"version":"1.2.3","created":"2026-11-18T08:00:00.5Z","hardware":{"os.name":"Debian","zzz.unbekannt":"x","cpu.arch":"amd64"}}';
+  const out = await lizenz.issue(KEY, parse(tail), lizenz.checkForm(form({})), OPTS);
+  const sum = Array.from(new Uint8Array(await subtle.digest('SHA-256', out.payloadBytes ?? kodierung.fromBase64url(JSON.parse(out.text).payload))), (b) => b.toString(16).padStart(2, '0')).join('');
+  const line = JSON.parse(out.ledgerLine);
+  assert.deepEqual(Object.keys(line).slice(-4), ['requestCreated', 'requestVersion', 'hardware', 'licenseChecksum']);
+  assert.equal(line.requestCreated, '2026-11-18T08:00:00.5Z');
+  assert.equal(line.requestVersion, '1.2.3');
+  assert.deepEqual(line.hardware, { 'cpu.arch': 'amd64', 'os.name': 'Debian' });
+  assert.equal(line.licenseChecksum, sum);
+  assert.ok(!out.ledgerLine.includes('zzz.unbekannt'));
+  assert.ok(!('version' in line) && !('hardware' in JSON.parse((await lizenz.issue(KEY, parse('}'), lizenz.checkForm(form({})), OPTS)).ledgerLine)));
 });
 
 test('issue: anzeige mit zwei Plätzen oder mit weiterem Paket scheitert auch ohne das Formular', async () => {
