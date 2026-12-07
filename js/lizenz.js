@@ -23,6 +23,7 @@
   const MAX_SEATS = 9999; // license.MaxSeats
   const MAX_REFERENCE = 80; // license.MaxReference
   const MAX_MONTHS = 120; // licensectl maxMonths
+  const WISH_MONTHS = [1, 3, 6, 12]; // license.WishMonths: gewünschte Laufzeiten im License Request File
   const MAX_DAYS = 366; // nur dieses Werkzeug (Aufgabe 206): Laufzeit in Tagen, höchstens ein Schaltjahr
   const DAY_MS = 24 * 3600 * 1000;
   const MAX_CUSTOMER = 120; // licensectl serve maxCustomer
@@ -47,7 +48,7 @@
   const MSG_FORMAT = 'Datei hat ein unbekanntes Format oder ist zu groß';
   const MSG_IS_RESPONSE = 'Datei ist ein License Response File (Lizenz), kein License Request File';
   const MSG_IS_REQUEST = 'Datei ist ein License Request File (Anfrage an den Hersteller), kein License Response File';
-  const MSG_WISHES = 'Wunschangaben ungültig: Art subscription, event oder perpetual; 1 bis 9999 Bedienplätze; Pakete trp, mtdoe (Anzeigen-Master) ohne Doppelung';
+  const MSG_WISHES = 'Wunschangaben ungültig: Art subscription, event oder perpetual; Laufzeit 1, 3, 6 oder 12 Monate nur bei subscription; 1 bis 9999 Bedienplätze; Pakete trp, mtdoe (Anzeigen-Master) ohne Doppelung';
   const MSG_CONTENT = 'Lizenz ist unvollständig oder widersprüchlich';
 
   class LicenseError extends Error {
@@ -180,7 +181,7 @@
     if (req.created !== null && !req.created.utc) throw new LicenseError('format', MSG_FORMAT, 'created nicht in UTC (Z)');
     if (req.wishes !== null) {
       validateWishes(req.wishes);
-      if (req.wishes.type === '' && req.wishes.seats === 0 && req.wishes.packages.length === 0) req.wishes = null;
+      if (req.wishes.type === '' && req.wishes.months === 0 && req.wishes.seats === 0 && req.wishes.packages.length === 0) req.wishes = null;
     }
     return req;
   }
@@ -207,9 +208,10 @@
     }
     const w = f.get('wishes');
     if (w !== undefined && w.kind !== 'null') {
-      const wf = gojson.fieldsOf(w, ['type', 'seats', 'packages']);
+      const wf = gojson.fieldsOf(w, ['type', 'months', 'seats', 'packages']);
       req.wishes = {
         type: gojson.asString(wf.get('type')),
+        months: gojson.asInt(wf.get('months')),
         seats: gojson.asInt(wf.get('seats')),
         packages: gojson.asStringList(wf.get('packages')) || [],
       };
@@ -217,9 +219,17 @@
     return req;
   }
 
+  // termMonths wie Wishes.TermMonths: 1 bei event, months bei subscription, sonst 12; 0 bei perpetual oder ohne Art.
+  function termMonths(w) {
+    if (w.type === 'event') return 1;
+    if (w.type === 'subscription') return w.months !== 0 ? w.months : 12;
+    return 0;
+  }
+
   // validateWishes wie Wishes.Validate.
   function validateWishes(w) {
     const okType = ['', 'subscription', 'event', 'perpetual'].includes(w.type);
+    if (w.months !== 0 && (w.type !== 'subscription' || !WISH_MONTHS.includes(w.months))) throw new LicenseError('wishes', MSG_WISHES);
     if (!okType || w.seats < 0 || w.seats > MAX_SEATS || w.packages.length > 2) throw new LicenseError('wishes', MSG_WISHES);
     w.packages.forEach((p, i) => {
       if (!PACKAGES.includes(p) || w.packages.slice(0, i).includes(p)) throw new LicenseError('wishes', MSG_WISHES);
@@ -234,7 +244,7 @@
   function wishesText(w) {
     if (!w) return 'keine';
     const parts = [];
-    if (w.type === 'subscription') parts.push('Laufzeitlizenz 12 Monate');
+    if (w.type === 'subscription') parts.push('Laufzeitlizenz ' + termMonths(w) + ' Monate');
     if (w.type === 'event') parts.push('Event-Lizenz 1 Monat');
     if (w.type === 'perpetual') parts.push('Dauerlizenz');
     if (w.seats > 0) parts.push(w.seats + ' Bedienplätze');
@@ -255,7 +265,7 @@
     const v = { buyer: '', customer: '', type: TYPE_SUBSCRIPTION, unit: UNIT_MONTHS, months: '12', days: '7', updates: '12', seats: '1', packages: [], contingent: '' };
     const w = req.wishes;
     if (w) {
-      if (w.type === 'event') v.months = '1';
+      if (w.type === 'event' || w.type === 'subscription') v.months = String(termMonths(w));
       if (w.type === 'perpetual') v.type = TYPE_PERPETUAL;
       if (w.seats > 0) v.seats = String(w.seats);
       v.packages = PACKAGES.filter((p) => w.packages.includes(p));
@@ -575,6 +585,7 @@
     validUntilFor,
     parseRequest,
     wishesText,
+    termMonths,
     typeText,
     packagesText,
     prefill,
