@@ -113,6 +113,15 @@ writeFileSync(reqFile, reqRun.out);
 const req = lizenz.parseRequest(kodierung.utf8(reqRun.out));
 check('b', 'License Request File von timerd gelesen, Wünsche übernommen', lizenz.wishesText(req.wishes) === 'Laufzeitlizenz 12 Monate, 3 Bedienplätze, Pakete TRP, Anzeigen-Master', lizenz.wishesText(req.wishes));
 
+// Echte Anfragen von timerd mit Wunsch-Laufzeit (Aufgabe 410 im Produkt): gelesen, Vorbelegung, Ausstellung gleich licensectl
+for (const m of ['3', '6']) {
+  const rr = run(bin('timerd'), ['license', 'request', '-reference', 'Gegenprobe', '-type', 'subscription', '-months', m], { env: timerdEnv(dataDir) });
+  check('b', 'timerd license request -months ' + m, rr.status === 0, rr.err);
+  const parsed = lizenz.parseRequest(kodierung.utf8(rr.out));
+  check('b', 'Wunsch-Laufzeit ' + m + ' Monate gelesen, Vorbelegung und Text', parsed.wishes.months === Number(m) && lizenz.prefill(parsed).months === m &&
+    lizenz.wishesText(parsed.wishes) === 'Laufzeitlizenz ' + m + ' Monate', JSON.stringify(parsed.wishes));
+}
+
 // ---------- a: Import, signieren, licensectl verify ----------
 const v1 = { ...lizenz.prefill(req), buyer: 'firma', customer: 'Hardwaretest' };
 const issuedA = await lizenz.issue(keyA, req, lizenz.checkForm(v1), { now: new Date(), idBytes: globalThis.crypto.getRandomValues(new Uint8Array(8)), subtle });
@@ -196,6 +205,8 @@ const variants = [
   ['Sonderzeichen im Kunden, Dauerlizenz 24 Monate Updates, Kontingent', reqFile, { buyer: 'firma', customer: '  Bühne & Licht <Test> "Ä" \u2028 😀 \u202e \u0085', type: 'perpetual', months: '12', updates: '24', seats: '2', packages: ['mtdoe'], contingent: 'GP-1:5' }],
   ['Merkmale mit Escapes und Sortierfallen, Event-Lizenz, 9999 Plätze', reqSpecial, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '1', updates: '12', seats: '9999', packages: ['trp'], contingent: '' }],
   ['ohne Merkmale und Wünsche, 120 Monate, beide Pakete, Kontingent', crafted('}'), { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '120', updates: '12', seats: '1', packages: ['trp', 'mtdoe'], contingent: 'GP-1:5' }],
+  ['Wunsch 6 Monate, Monatsende', crafted(',"wishes":{"type":"subscription","months":6,"seats":2}}'), { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '6', updates: '12', seats: '2', packages: [], contingent: '' }],
+  ['Wunsch 3 Monate', crafted(',"wishes":{"type":"subscription","months":3}}'), { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '3', updates: '12', seats: '1', packages: [], contingent: '' }],
   ['leeres Merkmalsobjekt, Monatsende', crafted(',"features":{}}'), { buyer: 'privat', customer: 'K-1', type: 'subscription', months: '1', updates: '12', seats: '7', packages: [], contingent: '' }],
 ];
 const ledgerGo = out('ausgabeprotokoll-licensectl.jsonl');
@@ -237,6 +248,11 @@ const corpus = [
   ',"wishes":null}', ',"wishes":{}}', ',"wishes":{"seats":-0}}', ',"wishes":{"seats":-1}}', ',"wishes":{"seats":10000}}', ',"wishes":{"seats":1.0}}',
   ',"wishes":{"seats":1e0}}', ',"wishes":{"seats":01}}', ',"wishes":{"seats":99999999999999999999}}', ',"wishes":{"packages":[null]}}',
   ',"wishes":{"packages":["trp","trp"]}}', ',"wishes":{"packages":["mtdoe","trp"]}}', ',"wishes":{"type":"Event"}}', ',"wishes":{"Type":"event"}}',
+  ',"wishes":{"type":"subscription","months":1}}', ',"wishes":{"type":"subscription","months":3}}', ',"wishes":{"type":"subscription","months":6}}',
+  ',"wishes":{"type":"subscription","months":12}}', ',"wishes":{"type":"subscription","months":0}}', ',"wishes":{"type":"subscription","months":2}}',
+  ',"wishes":{"type":"subscription","months":-3}}', ',"wishes":{"type":"subscription","months":"6"}}', ',"wishes":{"type":"subscription","months":6.0}}',
+  ',"wishes":{"type":"subscription","months":null}}', ',"wishes":{"type":"event","months":1}}', ',"wishes":{"type":"perpetual","months":12}}',
+  ',"wishes":{"months":6}}', ',"wishes":{"months":0}}', ',"wishes":{"type":"subscription","months":6,"months":6}}', ',"wishes":{"Months":6}}',
   ',"wishes":{"packages":null,"type":null,"seats":null}}', ',"FORMAT":"x"}', ',"Format":"timerd-license-request/1"}', ',"INSTALLATIONID":"x"}',
   ',"version":1}', ',"version":null}', ',"extra":true}', '} x', ',"reference":"tab\ttab"}', ',"reference":"a\\u0000b"}',
   ',"reference":"' + '€'.repeat(80) + '"}', ',"reference":"' + '€'.repeat(81) + '"}', ',"reference":"😀' + 'x'.repeat(79) + '"}',

@@ -76,6 +76,30 @@ const mutations = [
     from: 'if (kid === null) {',
     to: "if (kid === null && false) {",
   },
+  {
+    name: 'Wunsch-Laufzeit ohne Art subscription angenommen',
+    file: 'js/lizenz.js',
+    from: "w.type !== 'subscription' || !WISH_MONTHS.includes(w.months)",
+    to: '!WISH_MONTHS.includes(w.months)',
+  },
+  {
+    name: 'Wunsch-Laufzeit 2 Monate angenommen',
+    file: 'js/lizenz.js',
+    from: 'const WISH_MONTHS = [1, 3, 6, 12];',
+    to: 'const WISH_MONTHS = [1, 2, 3, 6, 12];',
+  },
+  {
+    name: 'Wunsch-Laufzeit bei der Vorbelegung ignoriert (immer 12 Monate)',
+    file: 'js/lizenz.js',
+    from: "if (w.type === 'subscription') return w.months !== 0 ? w.months : 12;",
+    to: "if (w.type === 'subscription') return 12;",
+  },
+  {
+    name: 'Wunsch-Laufzeit beim Lesen verworfen',
+    file: 'js/lizenz.js',
+    from: "months: gojson.asInt(wf.get('months')),",
+    to: "months: 0,",
+  },
 ];
 
 const results = [];

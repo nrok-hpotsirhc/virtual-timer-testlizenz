@@ -41,7 +41,7 @@ timerd license import virtualtimer-license-response-….json
 | Schritt | Vorbild im Produkt |
 |---|---|
 | License Request File lesen: höchstens 16 KiB, strenges JSON (exakte Feldnamen, keine doppelten Schlüssel, keine unbekannten Felder, nichts nach dem Wert), `created` in UTC mit `Z`, Installations-ID, Referenz bis 80 Zeichen, Wünsche | `license.ParseRequest`, `license.DecodeStrict` (AL-15, AL-16) |
-| Formular vorbelegt mit den Wünschen, Käufer ohne Vorauswahl; Kunde bis 120 Zeichen ohne Steuerzeichen, Kundennummer `K-` bei Privatkäufern (EF-11); Laufzeit 1–120 Monate (hier zusätzlich 1–366 Tage, siehe unten), Updates 0–120, Plätze 1–9999, Pakete, Kontingent `Kennung:Anzahl` | `licensectl serve` (`prefill`, `formInput`), `issue()` |
+| Formular vorbelegt mit den Wünschen (Art, Laufzeit 1, 3, 6 oder 12 Monate aus `wishes.months`, Plätze, Pakete), Käufer ohne Vorauswahl; Kunde bis 120 Zeichen ohne Steuerzeichen, Kundennummer `K-` bei Privatkäufern (EF-11); Laufzeit 1–120 Monate (hier zusätzlich 1–366 Tage, siehe unten), Updates 0–120, Plätze 1–9999, Pakete, Kontingent `Kennung:Anzahl` | `licensectl serve` (`prefill`, `formInput`), `issue()` |
 | Inhalt: gültig ab 24 h vor der Ausstellung (N-5), Laufzeit ab Ausstellung, Felder und Kodierung wie `json.Marshal`, Signatur Ed25519 über genau diese Bytes, Hülle wie `json.MarshalIndent`; Selbstprüfung | `license.Encode`, `license.Verify`, `issue()` |
 | Dateiname `virtualtimer-license-response-<8 Zeichen Installations-ID>-<JJJJMMTT>.json` | `license.ResponseFileName` |
 | Ausgabeprotokoll als JSON-Zeilen, Kontingent über verschiedene Installationen, erst buchen, dann die Datei; je Vorschau höchstens eine Lizenz | `ledgerEntry`, `checkContingent`, `publish`; Formular-Token in `serve` |

@@ -37,7 +37,7 @@ test('License Request File: angenommen wie license.ParseRequest', () => {
   assert.equal(parse(',"features":null}').features, null);
   assert.equal(parse(',"wishes":{}}').wishes, null);
   assert.equal(parse(',"wishes":{"seats":-0}}').wishes, null);
-  assert.deepEqual(parse(',"wishes":{"packages":["mtdoe","trp"]}}').wishes, { type: '', seats: 0, packages: ['mtdoe', 'trp'] });
+  assert.deepEqual(parse(',"wishes":{"packages":["mtdoe","trp"]}}').wishes, { type: '', months: 0, seats: 0, packages: ['mtdoe', 'trp'] });
 });
 
 test('License Request File: abgewiesen wie license.ParseRequest', () => {
@@ -64,9 +64,40 @@ test('License Request File: abgewiesen wie license.ParseRequest', () => {
 test('License Request File: Wunschangaben ungültig', () => {
   for (const tail of [',"wishes":{"seats":-1}}', ',"wishes":{"seats":10000}}', ',"wishes":{"packages":[null]}}',
     ',"wishes":{"packages":["trp","trp"]}}', ',"wishes":{"packages":["trp","mtdoe","trp"]}}', ',"wishes":{"type":"Event"}}',
-    ',"wishes":{"packages":["TRP"]}}']) {
+    ',"wishes":{"packages":["TRP"]}}',
+    // Laufzeit (Aufgabe 410 im Produkt): nur 1, 3, 6, 12 und nur mit subscription
+    ',"wishes":{"months":6}}', ',"wishes":{"type":"event","months":1}}', ',"wishes":{"type":"perpetual","months":12}}',
+    ',"wishes":{"type":"subscription","months":2}}', ',"wishes":{"type":"subscription","months":24}}',
+    ',"wishes":{"type":"subscription","months":-3}}', ',"wishes":{"type":"subscription","months":120}}']) {
     rejects(tail, 'wishes');
   }
+});
+
+test('License Request File: Wunsch-Laufzeit wie license.Wishes', () => {
+  for (const m of [1, 3, 6, 12]) {
+    const r = parse(',"wishes":{"type":"subscription","months":' + m + '}}');
+    assert.equal(r.wishes.months, m);
+    assert.equal(lizenz.termMonths(r.wishes), m);
+    assert.equal(lizenz.prefill(r).months, String(m));
+    assert.equal(lizenz.wishesText(r.wishes), 'Laufzeitlizenz ' + m + ' Monate');
+  }
+  // fehlend oder 0: wie ohne Angabe (subscription 12, event 1, perpetual keine Laufzeit)
+  for (const tail of [',"wishes":{"type":"subscription"}}', ',"wishes":{"type":"subscription","months":0}}', ',"wishes":{"type":"subscription","months":null}}']) {
+    assert.equal(lizenz.termMonths(parse(tail).wishes), 12, tail);
+  }
+  assert.equal(lizenz.termMonths(parse(',"wishes":{"type":"event"}}').wishes), 1);
+  assert.equal(lizenz.termMonths(parse(',"wishes":{"type":"perpetual"}}').wishes), 0);
+  assert.equal(lizenz.prefill(parse(',"wishes":{"type":"subscription"}}')).months, '12');
+  // Zeichenkette, Bruch und Exponent sind kein Go-int: Formatfehler
+  for (const tail of [',"wishes":{"type":"subscription","months":"6"}}', ',"wishes":{"type":"subscription","months":6.0}}',
+    ',"wishes":{"type":"subscription","months":1e0}}', ',"wishes":{"type":"subscription","months":true}}']) {
+    rejects(tail, 'format');
+  }
+  // Anfrage ohne months bleibt gültig und unverändert
+  assert.doesNotThrow(() => parse(',"wishes":{"type":"subscription","seats":2}}'));
+  // die gewünschte Laufzeit zählt in Kalendermonaten wie time.AddDate(0, n, 0)
+  const t = new Date(Date.UTC(2026, 7, 31, 10, 0, 0));
+  assert.equal(lizenz.validUntilFor(t, { months: 6, days: 0 }).toISOString(), '2027-03-03T10:00:00.000Z');
 });
 
 test('License Request File: Größe, UTF-8, verwechselte Datei', () => {
