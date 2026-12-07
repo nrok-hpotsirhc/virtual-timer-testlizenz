@@ -122,11 +122,15 @@
     return { date: new Date(date.getTime() + Math.floor(ms)), utc: m[8] === 'Z' };
   }
 
+  // addMonths: Kalendermonate wie license.AddMonthsClamped im Produkt (Aufgabe 459): gleicher Tag des
+  // Zielmonats, sonst dessen letzter Tag (31.01. + 1 = 28.02.); Uhrzeit bleibt, kein Überlauf.
   function addMonths(t, months) {
-    return utcDate(t.getUTCFullYear(), t.getUTCMonth() + months, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds());
+    const first = utcDate(t.getUTCFullYear(), t.getUTCMonth() + months, 1, 0, 0, 0);
+    const last = utcDate(first.getUTCFullYear(), first.getUTCMonth() + 1, 0, 0, 0, 0).getUTCDate();
+    return utcDate(first.getUTCFullYear(), first.getUTCMonth(), Math.min(t.getUTCDate(), last), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds());
   }
 
-  // validUntilFor: Ende einer Laufzeitlizenz ab t, in Monaten wie time.AddDate oder in Tagen zu je
+  // validUntilFor: Ende einer Laufzeitlizenz ab t, in Monaten (addMonths) oder in Tagen zu je
   // 24 Stunden (in UTC dasselbe wie AddDate(0, 0, n), ohne Sommerzeit).
   function validUntilFor(t, input) {
     return input.days > 0 ? new Date(t.getTime() + input.days * DAY_MS) : addMonths(t, input.months);

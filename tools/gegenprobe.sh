@@ -39,6 +39,30 @@ echo "Baue licensectl mit $toolchain"
 (cd "$work/src" && GOTOOLCHAIN="$toolchain" CGO_ENABLED=0 go build -trimpath -o "$work/bin/licensectl" ./cmd/licensectl)
 "$work/bin/licensectl" version
 
+# Zweite Fassung nur für die Prüfung am Monatsende (Aufgabe 459): gleicher Code, aber die Uhr kommt aus
+# der Umgebungsvariable LICENSECTL_JETZT (RFC 3339). Nur in diesem Arbeitsverzeichnis, nicht im Produkt.
+cp -r "$work/src/cmd/licensectl" "$work/src/cmd/licensectl-zeit"
+grep -q 'run(os.Args\[1:\], os.Stdout, time.Now)' "$work/src/cmd/licensectl-zeit/main.go" || { echo "licensectl-zeit: Aufruf von run nicht gefunden"; exit 1; }
+sed -i 's/run(os.Args\[1:\], os.Stdout, time.Now)/run(os.Args[1:], os.Stdout, jetztAusUmgebung)/' "$work/src/cmd/licensectl-zeit/main.go"
+cat > "$work/src/cmd/licensectl-zeit/jetzt.go" <<'GOEOF'
+package main
+
+import (
+	"os"
+	"time"
+)
+
+func jetztAusUmgebung() time.Time {
+	if v := os.Getenv("LICENSECTL_JETZT"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t
+		}
+	}
+	return time.Now()
+}
+GOEOF
+(cd "$work/src" && GOTOOLCHAIN="$toolchain" CGO_ENABLED=0 go build -trimpath -o "$work/bin/licensectl-zeit" ./cmd/licensectl-zeit)
+
 # Schlüssel A wie am Signierrechner (Datei mit Kennungszeile, AL-17)
 "$work/bin/licensectl" keygen -kid test-gegenprobe-a -out "$work/keys" > "$work/keygen.txt"
 entry_a="$(sed -n 's/^Oeffentlicher Schluessel: //p' "$work/keygen.txt")"

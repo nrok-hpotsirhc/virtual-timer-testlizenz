@@ -66,6 +66,8 @@ function signGo(v, requestFile, outFile, ledger) {
   else args.push('-update-months', v.updates);
   if (v.packages && v.packages.length) args.push('-packages', v.packages.join(','));
   if (v.contingent) args.push('-contingent', v.contingent);
+  // v.jetzt (RFC 3339): Ausstellungszeitpunkt festlegen, dafür die Fassung mit Uhr aus der Umgebung (Aufgabe 459)
+  if (v.jetzt) return run(bin('licensectl-zeit'), args, { env: { ...process.env, LICENSECTL_JETZT: v.jetzt } });
   return run(bin('licensectl'), args);
 }
 
@@ -208,6 +210,19 @@ const variants = [
   ['Wunsch 6 Monate, Monatsende', crafted(',"wishes":{"type":"subscription","months":6,"seats":2}}'), { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '6', updates: '12', seats: '2', packages: [], contingent: '' }],
   ['Wunsch 3 Monate', crafted(',"wishes":{"type":"subscription","months":3}}'), { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '3', updates: '12', seats: '1', packages: [], contingent: '' }],
   ['leeres Merkmalsobjekt, Monatsende', crafted(',"features":{}}'), { buyer: 'privat', customer: 'K-1', type: 'subscription', months: '1', updates: '12', seats: '7', packages: [], contingent: '' }],
+  ['Monatsende 2027-01-31 plus 1 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '1', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2027-01-31T10:30:00Z', erwartet: '2027-02-28T10:30:00Z' }],
+  ['Monatsende 2027-01-31 plus 3 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '3', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2027-01-31T10:30:00Z', erwartet: '2027-04-30T10:30:00Z' }],
+  ['Monatsende 2027-01-31 plus 6 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '6', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2027-01-31T10:30:00Z', erwartet: '2027-07-31T10:30:00Z' }],
+  ['Monatsende 2026-08-31 plus 1 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '1', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2026-08-31T23:59:59Z', erwartet: '2026-09-30T23:59:59Z' }],
+  ['Monatsende 2026-08-31 plus 3 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '3', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2026-08-31T23:59:59Z', erwartet: '2026-11-30T23:59:59Z' }],
+  ['Monatsende 2026-08-31 plus 6 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '6', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2026-08-31T23:59:59Z', erwartet: '2027-02-28T23:59:59Z' }],
+  ['Monatsende 2028-01-31 plus 1 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '1', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2028-01-31T10:30:00Z', erwartet: '2028-02-29T10:30:00Z' }],
+  ['Monatsende 2028-01-31 plus 3 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '3', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2028-01-31T10:30:00Z', erwartet: '2028-04-30T10:30:00Z' }],
+  ['Monatsende 2028-01-31 plus 6 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '6', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2028-01-31T10:30:00Z', erwartet: '2028-07-31T10:30:00Z' }],
+  ['Monatsende 2027-08-31 plus 1 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '1', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2027-08-31T10:30:00Z', erwartet: '2027-09-30T10:30:00Z' }],
+  ['Monatsende 2027-08-31 plus 3 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '3', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2027-08-31T10:30:00Z', erwartet: '2027-11-30T10:30:00Z' }],
+  ['Monatsende 2027-08-31 plus 6 Monate', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '6', updates: '12', seats: '1', packages: [], contingent: '', jetzt: '2027-08-31T10:30:00Z', erwartet: '2028-02-29T10:30:00Z' }],
+  ['Monatsende, Dauerlizenz Updates 1 Monat', reqFile, { buyer: 'firma', customer: 'Hardwaretest', type: 'perpetual', months: '12', updates: '1', seats: '1', packages: [], contingent: '', jetzt: '2027-01-31T10:30:00Z', erwartet: '2027-02-28T10:30:00Z' }],
 ];
 const ledgerGo = out('ausgabeprotokoll-licensectl.jsonl');
 for (const [i, [name, request, values]] of variants.entries()) {
@@ -225,6 +240,10 @@ for (const [i, [name, request, values]] of variants.entries()) {
   const goBytes = new Uint8Array(readFileSync(goFile));
   const fixed = fromGo(goBytes);
   const r = lizenz.parseRequest(new Uint8Array(readFileSync(file)));
+  if (values.erwartet) {
+    const gp = JSON.parse(kodierung.fromUtf8(kodierung.fromBase64url(JSON.parse(kodierung.fromUtf8(goBytes)).payload)));
+    check('c', name + ': Ende wie erwartet (' + values.erwartet + ')', (gp.validUntil || gp.updatesUntil) === values.erwartet, JSON.stringify(gp.validUntil || gp.updatesUntil));
+  }
   const mine = await lizenz.issue(keyA, r, lizenz.checkForm({ unit: 'months', ...values }), { ...fixed, subtle });
   check('c', name + ': License Response File Byte für Byte gleich', kodierung.equal(mine.bytes, goBytes),
     '\nGo:   ' + kodierung.fromUtf8(goBytes) + '\nhier: ' + mine.text);

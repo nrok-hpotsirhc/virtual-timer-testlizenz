@@ -95,9 +95,9 @@ test('License Request File: Wunsch-Laufzeit wie license.Wishes', () => {
   }
   // Anfrage ohne months bleibt gültig und unverändert
   assert.doesNotThrow(() => parse(',"wishes":{"type":"subscription","seats":2}}'));
-  // die gewünschte Laufzeit zählt in Kalendermonaten wie time.AddDate(0, n, 0)
+  // die gewünschte Laufzeit zählt in Kalendermonaten, am Monatsende begrenzt (Aufgabe 459)
   const t = new Date(Date.UTC(2026, 7, 31, 10, 0, 0));
-  assert.equal(lizenz.validUntilFor(t, { months: 6, days: 0 }).toISOString(), '2027-03-03T10:00:00.000Z');
+  assert.equal(lizenz.validUntilFor(t, { months: 6, days: 0 }).toISOString(), '2027-02-28T10:00:00.000Z');
 });
 
 test('License Request File: Größe, UTF-8, verwechselte Datei', () => {
@@ -186,15 +186,18 @@ test('Laufzeit in Tagen: validUntil = Ausstellung + Tage × 24 h in UTC', () => 
   ]) {
     assert.equal(lizenz.validUntilFor(t(from), { months: 0, days }).toISOString(), want, from + ' + ' + days);
   }
-  assert.equal(lizenz.validUntilFor(t('2026-01-31T23:30:15Z'), { months: 1, days: 0 }).toISOString(), '2026-03-03T23:30:15.000Z');
+  assert.equal(lizenz.validUntilFor(t('2026-01-31T23:30:15Z'), { months: 1, days: 0 }).toISOString(), '2026-02-28T23:30:15.000Z');
 });
 
-test('Zeitrechnung wie time.AddDate (Go)', () => {
+test('Zeitrechnung: Monatsende begrenzt wie license.AddMonthsClamped (Aufgabe 459)', () => {
   const t = (s) => new Date(s);
   for (const [from, n, want] of [
-    ['2026-01-31T23:30:15Z', 1, '2026-03-03T23:30:15.000Z'], ['2028-01-31T23:30:15Z', 1, '2028-03-02T23:30:15.000Z'],
-    ['2026-08-31T23:30:15Z', 6, '2027-03-03T23:30:15.000Z'], ['2026-12-31T23:30:15Z', 120, '2036-12-31T23:30:15.000Z'],
-    ['2028-02-29T23:30:15Z', 12, '2029-03-01T23:30:15.000Z'],
+    ['2026-01-31T23:30:15Z', 1, '2026-02-28T23:30:15.000Z'], ['2028-01-31T23:30:15Z', 1, '2028-02-29T23:30:15.000Z'],
+    ['2026-08-31T23:30:15Z', 6, '2027-02-28T23:30:15.000Z'], ['2027-08-31T23:30:15Z', 6, '2028-02-29T23:30:15.000Z'],
+    ['2026-03-31T00:00:00Z', 1, '2026-04-30T00:00:00.000Z'], ['2026-01-31T23:30:15Z', 3, '2026-04-30T23:30:15.000Z'],
+    ['2026-01-31T23:30:15Z', 12, '2027-01-31T23:30:15.000Z'], ['2026-10-31T10:00:00Z', 3, '2027-01-31T10:00:00.000Z'],
+    ['2026-11-30T10:00:00Z', 3, '2027-02-28T10:00:00.000Z'], ['2026-12-07T10:00:00Z', 1, '2027-01-07T10:00:00.000Z'],
+    ['2026-12-31T23:30:15Z', 120, '2036-12-31T23:30:15.000Z'], ['2028-02-29T23:30:15Z', 12, '2029-02-28T23:30:15.000Z'],
   ]) {
     assert.equal(lizenz.addMonths(t(from), n).toISOString(), want, from);
   }
@@ -216,6 +219,9 @@ test('Inhalt der Lizenz wie json.Marshal(license.Payload)', () => {
     '{"licenseId":"L-fedcba9876543210","customer":"K-100234","type":"perpetual","issued":"2026-11-18T10:00:00Z","validFrom":"2026-11-17T10:00:00Z","installationId":"0123456789abcdef0123456789abcdef","features":null,"seats":1,"packages":null}');
   const p3 = lizenz.buildPayload({ ...input2, updateMonths: 3 }, parse(',"features":{}}'), NOW, ID1);
   assert.match(require('../js/gojson.js').marshal(p3), /"updatesUntil":"2027-02-18T10:00:00Z","installationId":"[0-9a-f]{32}","features":\{\},"seats":1,"packages":null\}$/);
+  // Update-Zeitraum am Monatsende begrenzt wie die Laufzeit (Aufgabe 459)
+  const p4 = lizenz.buildPayload({ ...input2, updateMonths: 1 }, parse(',"features":{}}'), new Date('2027-01-31T10:30:00Z'), ID1);
+  assert.equal(p4.updatesUntil.toISOString(), '2027-02-28T10:30:00.000Z');
 });
 
 test('Inhalt einer Lizenz mit Laufzeit in Tagen: nur validUntil anders', async () => {
