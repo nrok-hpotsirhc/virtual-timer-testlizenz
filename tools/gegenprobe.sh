@@ -12,6 +12,9 @@
 # Umgebung:
 #   PRODUKT_REPO   Produkt-Repository (Standard: ../virtual-timer-projektstruktur-v3 neben diesem)
 #   PRODUKT_REF    Commit, Branch oder Tag (Standard: origin/main)
+#   SATZ2_REF      Commit mit den Testvektoren Satz 2 (docs/formate/testvektoren-satz2); Standard:
+#                  PRODUKT_REF. Satz 2 liegt erst im Produkt, wenn die Spezifikation (Aufgabe 460/464)
+#                  gemergt ist; bis dahin dessen Branch angeben.
 #   GEGENPROBE_DIR festes Arbeitsverzeichnis (bleibt erhalten); sonst ein neues unter ${TMPDIR:-/tmp}
 #   OHNE_BROWSER=1 Browser-Test auslassen
 set -eu
@@ -34,6 +37,13 @@ rm -rf "$work/src" "$work/bin" "$work/keys"
 mkdir -p "$work/src" "$work/bin"
 git -C "$repo" archive --format=tar "$commit" go.mod cmd/licensectl cmd/timerd internal web/noui.go web/ui.go \
   docs/formate/testvektoren | tar -x -C "$work/src"
+satz2_ref="${SATZ2_REF:-$ref}"
+if git -C "$repo" cat-file -e "$satz2_ref:docs/formate/testvektoren-satz2/index.json" 2>/dev/null; then
+  git -C "$repo" archive --format=tar "$(git -C "$repo" rev-parse --verify "$satz2_ref^{commit}")" docs/formate/testvektoren-satz2 | tar -x -C "$work/src"
+  echo "Testvektoren Satz 2: $satz2_ref"
+else
+  echo "Testvektoren Satz 2: fehlen in $satz2_ref (not_run)"
+fi
 toolchain="$(sed -n 's/^toolchain //p' "$work/src/go.mod")"
 echo "Baue licensectl mit $toolchain"
 (cd "$work/src" && GOTOOLCHAIN="$toolchain" CGO_ENABLED=0 go build -trimpath -o "$work/bin/licensectl" ./cmd/licensectl)
@@ -73,5 +83,7 @@ if [ "${OHNE_BROWSER:-}" = 1 ]; then
   echo "Browser-Test: not_run (OHNE_BROWSER=1)"
   exit 0
 fi
-LICENSECTL="$work/bin/licensectl" TIMERD="$work/bin/timerd" SCHLUESSELDATEI="$work/keys/test-gegenprobe-a.key" \
+# Kennt das Produkt hardware und anzeige schon (Aufgabe 465)? Dann prüft der Browser-Test die Anzeigen-Lizenz mit licensectl verify.
+kennt="$(cat "$work/out/produkt-kennt-anzeige" 2>/dev/null || echo 0)"
+PRODUKT_KENNT_ANZEIGE="$kennt" LICENSECTL="$work/bin/licensectl" TIMERD="$work/bin/timerd" SCHLUESSELDATEI="$work/keys/test-gegenprobe-a.key" \
   SCHLUESSEL_A="$entry_a" GEGENPROBE_DIR="$work" node "$here/tests/browser.mjs"

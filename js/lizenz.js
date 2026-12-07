@@ -8,6 +8,10 @@
    - Zeile des Ausgabeprotokolls wie ledgerEntry in licensectl.
    Abweichung, bewusst strenger: ungültiges UTF-8 im License Request File ist ein Fehler (Go ersetzt
    es still; timerd schreibt es nie).
+   Aufgabe 466 (ADR-0004 N-12 und N-13, docs/formate/anfrage.md 2 und 3): Feld hardware im License
+   Request File lesen und prüfen (3.1, ohne Nachrechnen gegen die Fingerabdrücke; das verlangt die
+   Spezifikation nur von licensectl), Paket anzeige (nur allein, ein Platz) im Wunsch und bei der
+   Ausstellung; kein Zertifikat (F2).
    Erweiterung ohne Formatänderung (Aufgabe 206): Laufzeit wahlweise in Tagen. licensectl kennt nur
    Monate; die Lizenz trägt aber nur validUntil, kein Feld für die Laufzeit. */
 (function (root, factory) {
@@ -37,8 +41,29 @@
   const UNIT_DAYS = 'days';
   const PACKAGE_TRP = 'trp';
   const PACKAGE_DISPLAY_MASTER = 'mtdoe'; // Paketkennung; angezeigt als „Anzeigen-Master“
-  const PACKAGES = [PACKAGE_TRP, PACKAGE_DISPLAY_MASTER];
-  const PACKAGE_NAMES = { [PACKAGE_TRP]: 'TRP', [PACKAGE_DISPLAY_MASTER]: 'Anzeigen-Master' };
+  const PACKAGE_DISPLAY = 'anzeige'; // Paket des Programms „Virtual Timer Anzeige“ (N-13)
+  const PACKAGES = [PACKAGE_TRP, PACKAGE_DISPLAY_MASTER, PACKAGE_DISPLAY];
+  const PACKAGE_NAMES = { [PACKAGE_TRP]: 'TRP', [PACKAGE_DISPLAY_MASTER]: 'Anzeigen-Master', [PACKAGE_DISPLAY]: 'Anzeige' };
+
+  // Lesbare Angaben `hardware` (anfrage.md 3): Grenzen und Positivliste (N-12 Abschnitt 2).
+  const MAX_HARDWARE_ENTRIES = 16;
+  const MAX_HARDWARE_VALUE = 96; // Unicode-Codepunkte
+  const HARDWARE_KEY = /^[a-z][a-z0-9._-]{0,31}$/;
+  const HARDWARE_FORBIDDEN_KEY = 'machine-id';
+  // Reihenfolge der Anzeige = Reihenfolge der Positivliste.
+  const HARDWARE_NAMES = [
+    ['os.name', 'Betriebssystem'],
+    ['os.kernel', 'Kernel'],
+    ['cpu.arch', 'Architektur'],
+    ['cpu.model', 'Prozessor'],
+    ['cpu.cores', 'Logische Kerne'],
+    ['mem.gib', 'Arbeitsspeicher (nutzbar, GiB)'],
+    ['dmi.sys_vendor', 'Hersteller'],
+    ['dmi.product_name', 'Modell'],
+    ['dmi.board_vendor', 'Hersteller des Mainboards'],
+    ['dmi.board_name', 'Mainboard'],
+    ['device.model', 'Gerätemodell'],
+  ];
 
   const ID_PATTERN = /^[0-9a-f]{32}$/;
   const KID_PATTERN = /^[A-Za-z0-9._-]{1,32}$/;
@@ -48,7 +73,10 @@
   const MSG_FORMAT = 'Datei hat ein unbekanntes Format oder ist zu groß';
   const MSG_IS_RESPONSE = 'Datei ist ein License Response File (Lizenz), kein License Request File';
   const MSG_IS_REQUEST = 'Datei ist ein License Request File (Anfrage an den Hersteller), kein License Response File';
-  const MSG_WISHES = 'Wunschangaben ungültig: Art subscription, event oder perpetual; Laufzeit 1, 3, 6 oder 12 Monate nur bei subscription; 1 bis 9999 Bedienplätze; Pakete trp, mtdoe (Anzeigen-Master) ohne Doppelung';
+  const MSG_WISHES = 'Wunschangaben ungültig: Art subscription, event oder perpetual; Laufzeit 1, 3, 6 oder 12 Monate nur bei subscription; 1 bis 9999 Bedienplätze; Pakete trp, mtdoe (Anzeigen-Master), anzeige ohne Doppelung, anzeige nur allein';
+  // Wie licensectl: „Angaben zur Hardware ungültig“, ohne den Wert zu wiederholen (anfrage.md 5).
+  const MSG_HARDWARE = 'Angaben zur Hardware ungültig';
+  const MSG_DISPLAY_ALONE = 'Das Paket Anzeige steht allein und mit genau einem Platz (eine Lizenz je Rechner)';
   const MSG_CONTENT = 'Lizenz ist unvollständig oder widersprüchlich';
 
   class LicenseError extends Error {
@@ -194,7 +222,7 @@
     const root = gojson.parse(text);
     // null ergibt in Go die leere Struktur; sie scheitert danach am Format.
     const f = root.kind === 'null' ? new Map() :
-      gojson.fieldsOf(root, ['format', 'installationId', 'features', 'version', 'created', 'reference', 'wishes']);
+      gojson.fieldsOf(root, ['format', 'installationId', 'features', 'version', 'created', 'reference', 'wishes', 'hardware']);
     const req = {
       format: gojson.asString(f.get('format')),
       installationId: gojson.asString(f.get('installationId')),
@@ -203,6 +231,7 @@
       created: null,
       reference: gojson.asString(f.get('reference')),
       wishes: null,
+      hardware: null,
     };
     const created = f.get('created');
     if (created !== undefined && created.kind !== 'null') {
@@ -220,7 +249,42 @@
         packages: gojson.asStringList(wf.get('packages')) || [],
       };
     }
+    req.hardware = decodeHardware(f.get('hardware'));
     return req;
+  }
+
+  // decodeHardware prüft `hardware` nach anfrage.md 3.1 Nr. 2 bis 6 (Nr. 1, gültiges UTF-8, steht in
+  // decodeText). Fehlt das Feld, ist das Ergebnis null; {} ergibt eine leere Map („keine Angaben“).
+  // Jeder Verstoß wirft LicenseError hardware ohne den Wert zu nennen. Schlüssel doppelt: strenges
+  // JSON (gojson.parse) weist schon vorher ab. Unbekannte Schlüssel mit gültigem Muster bleiben in
+  // der Map, hardwareRows zeigt sie nicht an.
+  function decodeHardware(node) {
+    if (node === undefined) return null;
+    const bad = () => new LicenseError('hardware', MSG_HARDWARE);
+    if (node.kind !== 'object' || node.fields.length > MAX_HARDWARE_ENTRIES) throw bad();
+    const out = new Map();
+    for (const [key, v] of node.fields) {
+      if (!HARDWARE_KEY.test(key) || key === HARDWARE_FORBIDDEN_KEY) throw bad();
+      if (v.kind !== 'string' || !validHardwareValue(v.value)) throw bad();
+      out.set(key, v.value);
+    }
+    return out;
+  }
+
+  // validHardwareValue: 1 bis 96 Codepunkte, kein Leerraum (White_Space) am Rand, keine Zeichen der
+  // Kategorien Cc und Cf, keine einzelnen Surrogate (Cs) und kein U+FFFD (anfrage.md 3.1 Nr. 6).
+  function validHardwareValue(value) {
+    const n = runeCount(value);
+    if (n < 1 || n > MAX_HARDWARE_VALUE) return false;
+    if (isSpace(value.codePointAt(0)) || isSpace(value.codePointAt(value.length - 1))) return false;
+    return !/[\p{Cc}\p{Cf}\p{Cs}\ufffd]/u.test(value);
+  }
+
+  // hardwareRows: die bekannten Angaben der Positivliste in deren Reihenfolge als [Name, Schlüssel, Wert];
+  // unbekannte Schlüssel erscheinen nicht (anfrage.md 3.1).
+  function hardwareRows(req) {
+    if (!req.hardware) return [];
+    return HARDWARE_NAMES.filter(([key]) => req.hardware.has(key)).map(([key, name]) => [name, key, req.hardware.get(key)]);
   }
 
   // termMonths wie Wishes.TermMonths: 1 bei event, months bei subscription, sonst 12; 0 bei perpetual oder ohne Art.
@@ -238,6 +302,7 @@
     w.packages.forEach((p, i) => {
       if (!PACKAGES.includes(p) || w.packages.slice(0, i).includes(p)) throw new LicenseError('wishes', MSG_WISHES);
     });
+    if (w.packages.includes(PACKAGE_DISPLAY) && w.packages.length > 1) throw new LicenseError('wishes', MSG_WISHES);
   }
 
   function packagesText(list) {
@@ -273,6 +338,7 @@
       if (w.type === 'perpetual') v.type = TYPE_PERPETUAL;
       if (w.seats > 0) v.seats = String(w.seats);
       v.packages = PACKAGES.filter((p) => w.packages.includes(p));
+      if (v.packages.includes(PACKAGE_DISPLAY)) v.seats = '1'; // ein Platz je Rechner
     }
     return v;
   }
@@ -285,6 +351,13 @@
     const v = BigInt(text);
     if (v < -(2n ** 63n) || v > 2n ** 63n - 1n) return null;
     return v > 1000000n ? 1000001 : v < -1000000n ? -1000001 : Number(v);
+  }
+
+  // checkDisplay: Paket anzeige nur allein und mit einem Platz (N-13 Abschnitt 6, ausstellung.md 8.1).
+  function checkDisplay(packages, seats) {
+    if (packages && packages.includes(PACKAGE_DISPLAY) && (packages.length !== 1 || seats !== 1)) {
+      throw new LicenseError('packages', MSG_DISPLAY_ALONE);
+    }
   }
 
   function checkCustomer(value, isPrivate) {
@@ -331,6 +404,7 @@
     if (seats === null || seats < 1 || seats > MAX_SEATS) throw new LicenseError('seats', 'Bedienplätze: 1 bis ' + MAX_SEATS);
     const packages = v.packages || [];
     for (const p of packages) if (!PACKAGES.includes(p)) throw new LicenseError('packages', 'Paket „' + p + '“ unbekannt');
+    checkDisplay(packages, seats);
     const contingent = trimSpace(v.contingent || '');
     if (contingent !== '' && !CONTINGENT_PATTERN.test(contingent)) {
       throw new LicenseError('contingent', 'Kontingent: Kennung:Anzahl, z. B. V-2026-01:5');
@@ -546,6 +620,7 @@
     checkMode(key.kid);
     if (!KID_PATTERN.test(key.kid)) throw new LicenseError('mode', 'Kennung ungültig');
     checkCustomer(input.customer, input.isPrivate);
+    checkDisplay(input.packages, input.seats);
     if (input.type === TYPE_PERPETUAL && (input.updateMonths < 0 || input.updateMonths > MAX_MONTHS)) {
       throw new LicenseError('updates', 'Update-Zeitraum: 0 bis ' + MAX_MONTHS + ' Monate');
     }
@@ -580,6 +655,8 @@
     MAX_CUSTOMER,
     PACKAGES,
     PACKAGE_NAMES,
+    PACKAGE_DISPLAY,
+    HARDWARE_NAMES,
     KID_PATTERN,
     LicenseError,
     trimSpace,
@@ -588,6 +665,7 @@
     addMonths,
     validUntilFor,
     parseRequest,
+    hardwareRows,
     wishesText,
     termMonths,
     typeText,

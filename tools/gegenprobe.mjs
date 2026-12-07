@@ -13,10 +13,14 @@
 //      einer Lizenz mit Laufzeit in Tagen);
 //   g  Laufzeit in Tagen (Aufgabe 206, licensectl kennt nur Monate): licensectl verify liest
 //      validUntil = Ausstellung + Tage × 24 h, timerd nimmt die Lizenz an und zeigt das Ablaufdatum,
-//      Inhalt und Protokollzeile gleichen licensectl sign bis auf validUntil.
+//      Inhalt und Protokollzeile gleichen licensectl sign bis auf validUntil;
+//   h  Testvektoren Satz 2 (Aufgabe 466): Anfragen mit hardware und Paket anzeige gegen die Erwartungen
+//      in index.json, Aufträge O-A1 bis O-A4 gegen die Ausstellungsregeln; mit einem Produktstand, der
+//      hardware und anzeige kennt, zusätzlich Entscheidung und License Response File Byte für Byte
+//      wie licensectl sign.
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -386,11 +390,122 @@ try {
 }
 check('f', 'Werkzeug entscheidet gleich (dritte Installation abgewiesen)', /erschöpft \(2 von 2/.test(toolSays), toolSays);
 
+// ---------- h: Testvektoren Satz 2 (Aufgabe 466) ----------
+const notRun = [];
+const tv2 = path.join(work, 'src/docs/formate/testvektoren-satz2');
+if (!existsSync(path.join(tv2, 'index.json'))) {
+  notRun.push('h  Testvektoren Satz 2 fehlen im Produktstand (SATZ2_REF setzen): nicht ausgeführt');
+} else {
+  const idx2 = JSON.parse(readFileSync(path.join(tv2, 'index.json'), 'utf8'));
+  // Kennt der gebaute licensectl hardware? Dann zusätzlich Vergleich mit licensectl sign.
+  const goForm = (over) => ({ buyer: 'firma', customer: 'Hardwaretest', type: 'subscription', months: '12', updates: '12', seats: '1', packages: [], contingent: '', ...over });
+  // Probe mit dem Verhalten: stellt licensectl sign eine Anfrage mit hardware und dem Paket anzeige aus?
+  const probeFile = out('h-probe.json');
+  writeFileSync(probeFile, JSON.stringify({ format: 'timerd-license-request/1', installationId: randomHex(16), features: {}, version: '1.0.0',
+    created: '2026-11-18T08:00:00Z', wishes: { type: 'perpetual', packages: ['anzeige'] }, hardware: { 'cpu.arch': 'amd64' } }));
+  const probe = signGo(goForm({ packages: ['anzeige'], type: 'perpetual' }), probeFile, out('h-probe-go.json'), out('ausgabeprotokoll-probe.jsonl'));
+  const goKnows = probe.status === 0;
+  writeFileSync(out('produkt-kennt-anzeige'), goKnows ? '1' : '0');
+  const countShown = (st) => Object.values(st).filter((v) => v === 'bestaetigt' || v === 'passt_nicht' || v === 'nicht_geprueft').length;
+  const ledgerH = out('ausgabeprotokoll-satz2.jsonl');
+  let nOk = 0;
+  let nBad = 0;
+  for (const [i, entry] of idx2.requests.entries()) {
+    const bytes = new Uint8Array(readFileSync(path.join(tv2, entry.file)));
+    let mine = null;
+    let err = null;
+    try {
+      mine = lizenz.parseRequest(bytes);
+    } catch (e) {
+      err = e;
+    }
+    const want = entry.expect === 'ok';
+    if (want) {
+      const shown = lizenz.hardwareRows(mine || { hardware: null }).map((r) => r[1]);
+      const expected = Object.entries(entry.hardware || {}).filter(([, v]) => v === 'bestaetigt' || v === 'passt_nicht' || v === 'nicht_geprueft').map(([k]) => k);
+      check('h', entry.file + ': gültig, angezeigt wie erwartet (' + countShown(entry.hardware || {}) + ' Angaben)',
+        err === null && JSON.stringify(shown.slice().sort()) === JSON.stringify(expected.slice().sort()), err ? err.message : shown + ' / ' + expected);
+      nOk++;
+    } else {
+      check('h', entry.file + ': ungültig', err instanceof lizenz.LicenseError, err ? err.message : 'angenommen');
+      nBad++;
+    }
+    if (goKnows) {
+      const file = out('h-' + i + '.json');
+      writeFileSync(file, bytes);
+      const wishesAnzeige = mine && mine.wishes && mine.wishes.packages.includes('anzeige');
+      const v = goForm(wishesAnzeige ? { packages: ['anzeige'] } : {});
+      const goFile = out('h-go-' + i + '.json');
+      const g = signGo(v, file, goFile, ledgerH);
+      check('h', entry.file + ': licensectl entscheidet gleich (' + (want ? 'angenommen' : 'abgewiesen') + ')', (g.status === 0) === want, 'Go ' + (g.status === 0 ? 'nimmt an' : 'weist ab: ' + g.err.trim()));
+      if (want && g.status === 0) {
+        const goBytes = new Uint8Array(readFileSync(goFile));
+        const r = await lizenz.issue(keyA, mine, form(wishesAnzeige ? { packages: ['anzeige'] } : {}), { ...fromGo(goBytes), subtle });
+        check('h', entry.file + ': License Response File Byte für Byte gleich', kodierung.equal(r.bytes, goBytes), '\nGo:   ' + kodierung.fromUtf8(goBytes) + '\nhier: ' + r.text);
+      }
+    }
+  }
+  check('h', nOk + ' gültige und ' + nBad + ' ungültige Anfragen aus Satz 2 geprüft', nOk === 9 && nBad === 16, 'zu wenige Anfragen');
+
+  // Aufträge: Ausstellungsregeln des Pakets anzeige je Auftrag (ausstellung.md 8.1, 8.4)
+  for (const entry of idx2.orders) {
+    const envelope = JSON.parse(readFileSync(path.join(tv2, entry.file), 'utf8'));
+    const payload = JSON.parse(kodierung.fromUtf8(kodierung.fromBase64url(envelope.payload)));
+    for (const o of payload.orders) {
+      const want = entry.orders[o.orderId];
+      const values = { buyer: o.buyer, customer: o.customer, type: o.type, unit: 'months', months: String(o.months || 12), updates: String(o.updateMonths ?? 12),
+        seats: String(o.seats), packages: o.packages || [], contingent: '' };
+      let reqOk = true;
+      let input = null;
+      let valuesOk = true;
+      let mine = null;
+      try {
+        mine = lizenz.parseRequest(kodierung.utf8(JSON.stringify(o.request)));
+      } catch (e) {
+        reqOk = false;
+      }
+      try {
+        input = lizenz.checkForm(values);
+      } catch (e) {
+        valuesOk = false;
+      }
+      const got = !reqOk ? 'request_invalid' : !valuesOk ? 'values_invalid' : 'ok';
+      check('h', entry.file + ' ' + o.orderId + ': ' + want + ' wie in index.json', got === want, got);
+      if (got === 'ok') {
+        const r = await lizenz.issue(keyA, mine, input, { now: new Date(idx2.now), idBytes: globalThis.crypto.getRandomValues(new Uint8Array(8)), subtle });
+        const lic = await lizenz.verifyLicense(r.bytes, new Map([[keyA.kid, keyA.publicRaw]]), subtle);
+        check('h', entry.file + ' ' + o.orderId + ': ausgestellt mit Paketen ' + JSON.stringify(o.packages) + ' und ' + o.seats + ' Plätzen',
+          JSON.stringify(lic.payload.packages) === JSON.stringify(o.packages) && lic.payload.seats === o.seats, JSON.stringify(lic.payload));
+        if (goKnows) {
+          const file = out('h-auftrag-' + o.orderId + '.json');
+          writeFileSync(file, JSON.stringify(o.request));
+          const goFile = out('h-auftrag-go-' + o.orderId + '.json');
+          const g = signGo({ ...values, type: o.type, updates: values.updates }, file, goFile, ledgerH);
+          if (g.status !== 0) {
+            check('h', entry.file + ' ' + o.orderId + ': licensectl sign stellt aus', false, g.err);
+          } else {
+            const goBytes = new Uint8Array(readFileSync(goFile));
+            const r2 = await lizenz.issue(keyA, mine, input, { ...fromGo(goBytes), subtle });
+            check('h', entry.file + ' ' + o.orderId + ': License Response File Byte für Byte gleich wie licensectl sign', kodierung.equal(r2.bytes, goBytes), '\nGo:   ' + kodierung.fromUtf8(goBytes) + '\nhier: ' + r2.text);
+          }
+        }
+      } else if (goKnows && got === 'values_invalid') {
+        const file = out('h-auftrag-' + o.orderId + '.json');
+        writeFileSync(file, JSON.stringify(o.request));
+        const g = signGo(values, file, out('h-auftrag-go-' + o.orderId + '.json'), ledgerH);
+        check('h', entry.file + ' ' + o.orderId + ': licensectl sign weist dieselben Werte ab', g.status !== 0, 'Go stellt aus');
+      }
+    }
+  }
+  if (!goKnows) notRun.push('h  Vergleich mit licensectl sign für hardware und anzeige: nicht ausgeführt (Produktstand ohne Leser, Aufgabe 465); Satz 2 gegen index.json geprüft');
+}
+
 // ---------- Bericht ----------
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed++;
   console.log((r.ok ? 'OK     ' : 'FEHLER ') + r.group + '  ' + r.name + (r.ok ? '' : '\n         ' + r.detail.split('\n').join('\n         ')));
 }
+for (const n of notRun) console.log('NOT_RUN ' + n);
 console.log('\nGegenprobe: ' + (results.length - failed) + ' von ' + results.length + ' Prüfungen bestanden');
 process.exit(failed === 0 ? 0 : 1);

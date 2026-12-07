@@ -280,6 +280,10 @@
       ['Erstellt', req.created ? utcText(req.created.date) : '–'],
       ['Rechnermerkmale', String(req.features ? req.features.size : 0)],
       ['Wünsche des Kunden', lizenz.wishesText(req.wishes)],
+      ...(req.wishes && req.wishes.packages.includes(lizenz.PACKAGE_DISPLAY) ? [['Programm', 'Virtual Timer Anzeige']] : []),
+      // Lesbare Angaben der Installation (hardware); nur Text, nie als HTML. Das Werkzeug rechnet sie nicht nach.
+      ...lizenz.hardwareRows(req).map(([name, key, value]) => [name + ' (' + key + ')', value]),
+      ...(req.hardware && req.hardware.size ? [['Hinweis', 'Angaben der Installation, hier nicht nachgerechnet; sie binden nicht']] : []),
     ]);
     $('wunsch-hinweis').textContent = req.wishes ?
       'Das Formular ist mit den Wünschen vorbelegt. Bitte mit dem Auftrag abgleichen; ausgestellt wird, was hier steht.' :

@@ -17,6 +17,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { randomBytes } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const { chromium, webkit } = require('playwright');
@@ -31,6 +32,8 @@ const TIMERD = env('TIMERD');
 const KEYFILE = env('SCHLUESSELDATEI');
 const ENTRY_A = env('SCHLUESSEL_A');
 const WORK = env('GEGENPROBE_DIR');
+// Kennt das Produkt (licensectl) hardware und anzeige schon (Aufgabe 465)? Sonst entfällt dessen Prüfung der Anzeigen-Lizenz.
+const PRODUKT_KENNT_ANZEIGE = process.env.PRODUKT_KENNT_ANZEIGE === '1';
 const PASS = 'Browser-Test ' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 
 const results = [];
@@ -64,6 +67,16 @@ function requestFile(dir) {
   if (r.status !== 0) throw new Error('timerd license request: ' + r.err);
   const file = path.join(dir, 'request.json');
   writeFileSync(file, r.out);
+  return file;
+}
+
+// anzeigeRequest schreibt ein License Request File der Anzeige (Wunsch anzeige) mit lesbaren Angaben.
+function anzeigeRequest(dir, name, hardware) {
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
+  writeFileSync(file, JSON.stringify({ format: 'timerd-license-request/1', installationId: randomBytes(16).toString('hex'),
+    features: { 'mem.gib': randomBytes(32).toString('hex') }, version: '1.0.0', created: '2026-11-18T08:00:00Z',
+    wishes: { type: 'perpetual', packages: ['anzeige'] }, hardware }));
   return file;
 }
 
@@ -321,6 +334,50 @@ async function flow(engine, browserType, base) {
     check(tag, '3 Tage: timerd license import nimmt an (Zustand warning, L-12), Gültig bis ' + untilT.slice(0, 10),
       impT.status === 0 && /Zustand:\s+warning\n/.test(impT.out) && new RegExp('Gueltig bis:\\s+' + untilT.slice(0, 10) + '\\n').test(impT.out), impT.out + impT.err);
     check(tag, 'Ausgabeprotokoll zeigt 3 Einträge', /^3 Einträge/.test(await page.locator('#protokoll-anzahl').textContent()));
+
+    // Aufgabe 466: Anfrage der Anzeige mit lesbaren Angaben (hardware) und Paket anzeige, ohne Zertifikat (F2)
+    await page.locator('#b-naechste').tap();
+    const hw = { 'os.name': 'Beispiel <b>OS</b> & "q"', 'cpu.arch': 'arm64', 'mem.gib': '4', 'gpu.model': 'UNBEKANNT-NIE-ANZEIGEN' };
+    await page.locator('#anfrage').setInputFiles(anzeigeRequest(path.join(dir, 'anzeige'), 'ok.json', hw));
+    await page.locator('#f-werte').waitFor({ state: 'visible' });
+    const seen = await page.locator('#anfrage-fakten').textContent();
+    check(tag, 'Anzeige: Vorschau nennt das Programm und die lesbaren Angaben als Text', seen.includes('Virtual Timer Anzeige') &&
+      seen.includes('Betriebssystem (os.name)') && seen.includes('Beispiel <b>OS</b> & "q"') && seen.includes('arm64') && seen.includes('hier nicht nachgerechnet'), seen);
+    check(tag, 'Anzeige: unbekannte Angabe nicht angezeigt, Werte nie als HTML', !seen.includes('UNBEKANNT-NIE-ANZEIGEN') &&
+      (await page.locator('#anfrage-fakten b').count()) === 0);
+    const preZ = await page.evaluate(() => ({ pakete: [...document.querySelectorAll('input[name="pakete"]:checked')].map((c) => c.value).join(), plaetze: document.getElementById('plaetze').value }));
+    check(tag, 'Anzeige: Formular vorbelegt mit Paket anzeige und einem Platz', preZ.pakete === 'anzeige' && preZ.plaetze === '1', JSON.stringify(preZ));
+    await page.locator('label.choice', { hasText: 'Firma' }).tap();
+    await page.locator('#kunde').fill('Hardwaretest');
+    await page.locator('#plaetze').fill('2');
+    await page.locator('#f-werte button[type="submit"]').tap();
+    check(tag, 'Anzeige: zwei Plätze abgewiesen', /Anzeige steht allein und mit genau einem Platz/.test(await page.locator('#werte-fehler').textContent()));
+    await page.locator('#plaetze').fill('1');
+    await page.locator('input[name="pakete"][value="trp"]').evaluate((el) => { el.checked = true; });
+    await page.locator('#f-werte button[type="submit"]').tap();
+    check(tag, 'Anzeige: zusammen mit TRP abgewiesen', /Anzeige steht allein/.test(await page.locator('#werte-fehler').textContent()));
+    await page.locator('input[name="pakete"][value="trp"]').evaluate((el) => { el.checked = false; });
+    await page.locator('#f-werte button[type="submit"]').tap();
+    await page.locator('#s-vorschau').waitFor({ state: 'visible' });
+    check(tag, 'Anzeige: Vorschau der Ausstellung nennt das Paket', /Anzeige/.test(await page.locator('#vorschau-fakten').textContent()));
+    await page.locator('#b-signieren').tap();
+    await page.locator('#s-fertig').waitFor({ state: 'visible', timeout: 20000 });
+    const fileZ = await download(page, '#b-herunterladen', path.join(dir, 'anzeige-lizenz'));
+    const pZ = JSON.parse(Buffer.from(JSON.parse(readFileSync(fileZ, 'utf8')).payload, 'base64url').toString('utf8'));
+    check(tag, 'Anzeige: Lizenz mit Paket anzeige, ein Platz, ohne hardware-Angaben', JSON.stringify(pZ.packages) === '["anzeige"]' && pZ.seats === 1 &&
+      !JSON.stringify(pZ).includes('arm64') && !JSON.stringify(pZ).includes('Beispiel'), JSON.stringify(pZ));
+    const zertifikat = await page.locator('#s-fertig a, #s-fertig button').allTextContents();
+    check(tag, 'Anzeige: kein Zertifikat in diesem Werkzeug (F2)', !zertifikat.some((t) => /Zertifikat/i.test(t)), zertifikat.join('|'));
+    if (PRODUKT_KENNT_ANZEIGE) {
+      const verZ = run(LICENSECTL, ['verify', '-keys', ENTRY_A, fileZ]);
+      check(tag, 'Anzeige: licensectl verify nimmt die Lizenz an', verZ.status === 0 && JSON.parse(verZ.out).packages.join() === 'anzeige', verZ.out + verZ.err);
+    }
+    // ungültige Angaben: ganze Anfrage abgewiesen, ohne den Wert zu nennen
+    await page.locator('#b-naechste').tap();
+    await page.locator('#anfrage').setInputFiles(anzeigeRequest(path.join(dir, 'anzeige'), 'machine-id.json', { 'machine-id': 'GEHEIMER-WERT' }));
+    await page.waitForFunction(() => document.getElementById('anfrage-fehler').textContent !== '', null, { timeout: 5000 });
+    const errH = await page.locator('#anfrage-fehler').textContent();
+    check(tag, 'Anzeige: Angaben zur Hardware ungültig (machine-id), Wert nicht in der Meldung', /Angaben zur Hardware ungültig/.test(errH) && !errH.includes('GEHEIMER'), errH);
 
     // beschädigter Datensatz: Hinweis statt Blockade, ein neuer Schlüssel ersetzt ihn
     await page.evaluate(() => new Promise((resolve, reject) => {
